@@ -44,13 +44,14 @@ async def shutdown(drv: Any) -> None:
 
 
 async def health(drv: Any) -> dict[str, Any]:
+    await asyncio.sleep(0)
     ok = drv._browser is not None and not drv._browser.closed
     tabs = [t for ts in drv._tabs.values() for t in ts]
     return {"driver": drv.name, "ok": ok, "tabs": len(tabs),
             "busy_tabs": sum(t.busy for t in tabs)}
 
 
-def _best_idle_tab(drv: Any, idle: list[Tab],
+def _best_idle_tab(idle: list[Tab],
                    prefer: Callable[[Tab], bool] | None) -> Tab | None:
     """First idle tab matching ``prefer`` (any when ``prefer`` is None)."""
     return next((t for t in idle if prefer is None or prefer(t)), None)
@@ -66,10 +67,10 @@ def _claim_or_plan(drv: Any, account: Account, tabs: list[Tab], limit: int,
     """Return (tab to use, or None; whether to open a fresh tab)."""
     idle = [t for t in tabs if not t.busy]
     idle.sort(key=lambda t: not t.warm)
-    match = drv._best_idle_tab(idle, prefer)
+    match = _best_idle_tab(idle, prefer)
     can_open = len(tabs) + drv._opening.get(account.id, 0) < limit
     if match is not None or (idle and not can_open):
-        tab = match if match is not None else drv._fallback_tab(idle)
+        tab = match if match is not None else _fallback_tab(idle)
         tab.busy = True
         return tab, False
     if can_open:
@@ -78,7 +79,7 @@ def _claim_or_plan(drv: Any, account: Account, tabs: list[Tab], limit: int,
     return None, False
 
 
-def _drop_dead_tabs(drv: Any, tabs: list[Tab]) -> list[Tab]:
+def _drop_dead_tabs(tabs: list[Tab]) -> list[Tab]:
     """Remove closed/stale tabs from ``tabs`` and return them for disposal."""
     dead: list[Tab] = []
     for t in [t for t in tabs
@@ -100,7 +101,7 @@ async def _checkout(drv: Any, account: Account,
     async with drv._tab_cond:
         while True:
             tabs = drv._tabs.setdefault(account.id, [])
-            dead.extend(drv._drop_dead_tabs(tabs))
+            dead.extend(_drop_dead_tabs(tabs))
             tab, to_open = drv._claim_or_plan(account, tabs, limit, prefer)
             if tab is not None or to_open:
                 break

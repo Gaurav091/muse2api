@@ -34,7 +34,7 @@ class _BrowserDriverDelegates(MuseDriver):
         return await _driver_tabs.health(self)
 
     def _best_idle_tab(self, idle: list[Tab], prefer: Callable[[Tab], bool] | None) -> Tab | None:
-        return _driver_tabs._best_idle_tab(self, idle, prefer)
+        return _driver_tabs._best_idle_tab(idle, prefer)
 
     @staticmethod
     def _fallback_tab(idle: list[Tab]) -> Tab:
@@ -44,7 +44,7 @@ class _BrowserDriverDelegates(MuseDriver):
         return _driver_tabs._claim_or_plan(self, account, tabs, limit, prefer)
 
     def _drop_dead_tabs(self, tabs: list[Tab]) -> list[Tab]:
-        return _driver_tabs._drop_dead_tabs(self, tabs)
+        return _driver_tabs._drop_dead_tabs(tabs)
 
     async def _checkout(self, account: Account, prefer: Callable[[Tab], bool] | None = None) -> Tab:
         return await _driver_tabs._checkout(self, account, prefer)
