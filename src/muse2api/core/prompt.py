@@ -134,14 +134,14 @@ def followup_text(previous: list[tuple[str, str]], incoming: list[tuple[str, str
     if incoming[: len(previous)] != list(previous):
         return None
     extra = list(incoming[len(previous) :])
-    while extra and extra[0][0] in ("assistant", "tool"):
+    while extra and extra[0][0] == "assistant":
         extra = extra[1:]
-    user_text: list[str] = []
+    followup_parts: list[str] = []
     for role, text in extra:
-        if role != "user":
+        if role not in ("user", "tool"):
             return None
-        user_text.append(text)
-    return "\n\n".join(user_text) or None
+        followup_parts.append(text)
+    return "\n\n".join(followup_parts) or None
 
 
 def _is_verbatim_single_turn(turns: list[tuple[str, str]], tool_section: str,
@@ -198,9 +198,10 @@ def _final_instruction(tool_section: str, tool_reminder: str = "") -> str:
     if tool_section:
         instruction = (
             "### Next Step\n"
-            "Continue the workflow above. Use any `Client Execution Output` results pasted above "
-            "as ground truth, emit the next ```action JSON block(s) if further inspection, edits, "
-            "or tests are needed, or write the final summary once everything requested is verified."
+            "Continue the API tool-calling workflow above. Tool results returned by the client "
+            "harness appear in `Client Execution Output` blocks above; emit the next `<tool_call>` "
+            "JSON block(s) if further inspection, edits, or tests are needed, or write the final "
+            "summary once everything requested is verified."
         )
         if tool_reminder:
             instruction = f"{instruction}\n{tool_reminder}"

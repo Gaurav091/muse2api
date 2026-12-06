@@ -705,9 +705,13 @@ class BrowserDriver(MuseDriver):
             raise UpstreamTimeout(message)
 
     @staticmethod
-    def _stream_settled(st: dict[str, Any], stable: int) -> bool:
+    def _stream_settled(st: dict[str, Any], stable: int, text: str = "") -> bool:
         """True when the reply has been stable long enough to finalise."""
-        return (not st.get("generating") and stable >= STABLE_POLLS_DONE) or stable >= STABLE_POLLS_FORCE
+        if stable >= STABLE_POLLS_FORCE:
+            return True
+        if text and text.count("<tool_call>") > text.count("</tool_call>"):
+            return False
+        return not st.get("generating") and stable >= STABLE_POLLS_DONE
 
     async def _finish_stream(self, tab: Tab, account: Account, req: ChatRequest,
                              *, finished: bool) -> None:
@@ -798,7 +802,7 @@ class BrowserDriver(MuseDriver):
         if text == state.last:
             state.stable += 1
             state.got_first = True
-            finished = self._stream_settled(st, state.stable)
+            finished = self._stream_settled(st, state.stable, text)
         else:
             previous = state.emitted
             state.emitted = text

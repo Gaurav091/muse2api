@@ -181,6 +181,9 @@ def run_auto_login(timeout: int = 600, label: str = DEFAULT_ACCOUNT_LABEL) -> bo
         return True
 
     PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+    for lock_file in PROFILE_DIR.glob("Singleton*"):
+        with contextlib.suppress(OSError):
+            lock_file.unlink()
     chrome_cmd = [
         CHROME_PATH,
         f"--remote-debugging-port={LOGIN_CDP_PORT}",

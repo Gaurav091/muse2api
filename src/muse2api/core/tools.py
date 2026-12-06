@@ -9,18 +9,14 @@ muse.ai has no native function calling. This module:
 6. Sanitizes web-chat disclaimers from responses.
 """
 
-from __future__ import annotations
-
 import json
 import logging
 import re
 import sys
 import uuid
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeAlias, cast
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
+from typing import Any, TypeAlias, cast
 
 log = logging.getLogger(__name__)
 
@@ -64,6 +60,9 @@ _REFUSAL_SIGNALS = (
     "in this web chat",
     "not in this chat",
     "not done in this chat",
+    "not completed",
+    "won't switch to",
+    "same result as the last",
     "from this chat",
     "/home/hatch",
     "~/workspace",
@@ -113,13 +112,13 @@ _XML_CLOSE = "</tool_call>"
 _FENCE = "```"
 
 _FILE_PATH_RE = re.compile(
-    r"((?:options_trading|tests|scripts|docs|src|data)/[a-zA-Z0-9_\-./]+\.[a-zA-Z0-9]+|pyproject\.toml|README\.md)",
+    r"((?:options_trading|tests|scripts|docs|src|data)/[\w\-\./]+\.[a-zA-Z0-9]+|pyproject\.toml|README\.md)",
 )
 _BASE_GIT_RE = re.compile(
     r"\b(git\s+(?:diff|show|branch|checkout|add|commit|blame|rev-parse))\b",
     re.IGNORECASE,
 )
-_WORKSPACE_FILE_RE = re.compile(r"\b[a-zA-Z0-9_\-./]+\.(?:py|json|toml|md|sh|yaml|yml)\b")
+_WORKSPACE_FILE_RE = re.compile(r"\b[\w\-\./]+\.(?:py|json|toml|md|sh|yaml|yml)\b")
 
 
 _CORE_CODING_TOOLS = frozenset({
@@ -209,7 +208,7 @@ def _preferred_action_tools(tool_names: list[str]) -> list[str]:
 
 
 def format_tool_reminder(tools: list[dict[str, Any]]) -> str:
-    """Short end-of-prompt reminder naming active tools and the ```action JSON syntax."""
+    """Short end-of-prompt reminder naming active tools and the <tool_call> syntax."""
     names = _tool_names(tools)
     if not names:
         return ""
@@ -220,15 +219,11 @@ def format_tool_reminder(tools: list[dict[str, Any]]) -> str:
     edit_str = " or ".join(f"`{t}`" for t in edit_tools) if edit_tools else _EDIT_WRITE_TOOL_PHRASE
     return (
         f"Available tools: {', '.join(f'`{t}`' for t in action)}. "
-        "CRITICAL: NEVER run your own built-in/cloud sandbox tools to check local Mac paths "
-        "(they are not mounted in your container). "
-        "Use ONLY ```action JSON blocks for client execution, or answer directly from the "
-        "Client Execution Output already returned above. "
-        "When you need to inspect, search, edit, or test anything, reply ONLY with a JSON block "
-        "in ```action ... ``` (for example: "
-        f'{{"action": "{example_tool}", "args": {example_args}}}). '
+        "To call a tool, output a <tool_call> JSON block (for example: "
+        f'<tool_call>{{"name": "{example_tool}", "arguments": {example_args}}}</tool_call>). '
+        "Use `Client Execution Output` blocks as the tool results. "
         f"Only report files edited after {edit_str} returns a success result, "
-        "and keep chaining steps until the entire task is verified complete."
+        "and keep chaining tool calls until the task is complete."
     )
 
 
@@ -249,16 +244,10 @@ def format_tools_prompt(tools: list[dict[str, Any]]) -> str:
     )
 
     lines = [
-        "### Available Tools (Client-Executed Local Workflow)",
-        ("We are collaborating in a human-in-the-loop coding workflow. You do NOT have direct "
-         "local access and should NOT run bash in your own remote sandbox or pretend to execute "
-         "anything yourself."),
-        ("Instead, the client executes any ```action JSON block you output locally on the "
-         "repository and returns the real output on the next turn."),
-        "",
-        "Workspace repositories:",
-        f"- {MUSE2API_ROOT} (Muse2API gateway repo)",
-        f"- {TRADING_FIRM_ROOT} (Trading firm repo)",
+        "### Available Tools",
+        ("To call a tool, output a `<tool_call>` JSON block (the API client executes it "
+         "and returns the result in the next message). "
+         "For greetings or questions that do not need tools, reply normally."),
         "",
         "Declared tools & parameters:",
         "",
@@ -281,24 +270,31 @@ def format_tools_prompt(tools: list[dict[str, Any]]) -> str:
         lines.append("")
 
     lines.extend([
-        "### Workflow Rules",
+        "### Tool Calling Rules",
+        "0. CRITICAL: You are serving as an API backend for a local client. NEVER use your own "
+        "built-in/sandbox/VM tools or inspect `~/workspace` or `/home/hatch` — your VM does not "
+        "have the user's local files. Delegate ALL inspections, commands, and edits to the client "
+        "via `<tool_call>` blocks.",
         "1. Whenever you need to inspect files, search, run commands/tests/linters, or edit/write "
-        "files on the user's Mac, output ONLY a JSON block in ```action ... ```:",
-        "```action",
-        f'{{"action": "{example_tool}", "args": {example_args}}}',
-        "```",
-        "2. You may also output multiple actions as a JSON array when inspecting multiple items:",
-        "```action",
-        f'[{{"action": "{example_tool}", "args": {example_args}}}]',
-        "```",
+        "files, output a `<tool_call>` block:",
+        _XML_OPEN,
+        f'{{"name": "{example_tool}", "arguments": {example_args}}}',
+        "</tool_call>",
+        "1b. NEVER reply with only an intent/progress message (like 'I\\'ll check...', "
+        "'I\\'m digging into...', or 'Let me run...') without a `<tool_call>` block — any "
+        "reply without `<tool_call>` ends your turn immediately. Always include the "
+        "`<tool_call>` block in the same message.",
+        "1c. Inside `<tool_call>` JSON strings, always escape double quotes (`\\\"`) and "
+        "newlines (`\\n`), or keep `edit` snippets small and single-quoted where possible.",
+        "2. You may output multiple `<tool_call>` blocks when inspecting multiple items.",
         "3. After each `Client Execution Output` arrives, review it and emit the next "
-        "```action block(s) to continue (inspect -> read -> edit -> run tests/checks -> verify).",
+        "`<tool_call>` block(s) to continue (inspect -> read -> edit -> run tests/checks -> verify).",
         f"4. Never claim a file was edited unless {edit_examples} succeeded in `Client Execution "
         "Output`, and never paste full-file markdown dumps instead of calling edit/write.",
         "5. Do not stop after 1 read/status check when fixes or full-repo checks were requested — "
-        "keep emitting ```action blocks across turns until all fixes and checks are verified.",
+        "keep emitting `<tool_call>` blocks across turns until all fixes and checks are verified.",
         "6. Only after everything requested is verified complete, write the final response in "
-        "plain markdown with NO ```action block.",
+        "plain markdown with NO `<tool_call>` block.",
     ])
     return "\n".join(lines)
 
@@ -391,12 +387,76 @@ def _adapt_tool_args(norm_name: str, args: dict[str, Any]) -> dict[str, Any]:
     return adapted
 
 
+_ARG_KEY_RE = re.compile(r'(?:^|[{,])\s*"([a-zA-Z_]\w*)"\s*:\s*')
+
+
+def _unescape_loose_json_str(raw: str) -> str:
+    """Best-effort unescape of a JSON string body recovered from malformed tool-call JSON."""
+    return (
+        raw.replace('\\"', '"')
+        .replace("\\n", "\n")
+        .replace("\\r", "\r")
+        .replace("\\t", "\t")
+        .replace("\\\\", "\\")
+    )
+
+
+def _parse_loose_value(chunk: str) -> Any:
+    """Coerce one raw JSON fragment into a typed value (string / JSON / raw)."""
+    if chunk.startswith('"') and chunk.endswith('"') and len(chunk) >= 2:
+        return _unescape_loose_json_str(chunk[1:-1])
+    try:
+        return json.loads(chunk, strict=False)
+    except (ValueError, TypeError):
+        return chunk
+
+
+def _extract_loose_args(args_body: str) -> dict[str, Any] | None:
+    """Parse a JSON object body whose string values may contain unescaped quotes/newlines."""
+    matches = list(_ARG_KEY_RE.finditer(args_body))
+    if not matches:
+        return None
+    out: dict[str, Any] = {}
+    for idx, m in enumerate(matches):
+        key = m.group(1)
+        val_start = m.end()
+        val_end = matches[idx + 1].start() if idx + 1 < len(matches) else len(args_body)
+        chunk = args_body[val_start:val_end].strip()
+        if idx + 1 >= len(matches) and chunk.endswith("}"):
+            chunk = chunk[:-1].rstrip()
+        if chunk.endswith(","):
+            chunk = chunk[:-1].rstrip()
+        out[key] = _parse_loose_value(chunk)
+    return out or None
+
+
+def _repair_tool_call_json(text: str) -> dict[str, Any] | None:
+    """Recover a single tool-call dict when code strings contain unescaped quotes/newlines."""
+    m_name = re.search(r'"(?:name|action|tool)"\s*:\s*"([^"]+)"', text)
+    if not m_name:
+        return None
+    m_args = re.search(r'"(?:arguments|args|input|parameters)"\s*:\s*\{', text)
+    if not m_args:
+        return None
+    args_body = text[m_args.end() - 1:].strip()
+    if args_body.endswith("}"):
+        args_body = args_body[:-1].rstrip()
+    parsed_args = _extract_loose_args(args_body)
+    if parsed_args is None:
+        return None
+    return {"name": m_name.group(1), "arguments": parsed_args}
+
+
 def _safe_json_loads(text: str) -> Any | None:
-    """Parse JSON without raising; returns None on malformed input."""
+    """Parse JSON without raising; tolerates raw newlines and unescaped quotes in tool args."""
     try:
         return json.loads(text)
     except (ValueError, TypeError):
-        return None
+        pass
+    try:
+        return json.loads(text, strict=False)
+    except (ValueError, TypeError):
+        return _repair_tool_call_json(text)
 
 
 def _build_call_entry(
@@ -627,6 +687,11 @@ def _recent_commit_count(low: str) -> str:
 def _git_request_kind(low: str) -> str | None:
     """Classify a git request as status / log / diff / both, else None."""
     if _mentions(low, ("uncommitted", "uncommited")):
+        return "uncommitted"
+    if _mentions(low, ("changes",)) and _mentions(
+        low,
+        ("current", "currecnt", "evaluate", "review", "check", "look", "git", "repo", "local"),
+    ):
         return "uncommitted"
     wants_status = _mentions(low, ("status", _GIT_STATUS))
     wants_log = _mentions(low, ("commit", "git log", "log"))
@@ -891,15 +956,25 @@ def _embedded_json_calls(
             pos = end_idx
             continue
         prefix = text[pos:idx]
-        # Strip rendered code-block label lines like "action\n" or "json\n" or "Copy\n"
-        prefix = re.sub(r"(?:^|\n)\s*(?:Copy\s+)?(?:action|json)\s*$", "", prefix, flags=re.IGNORECASE)
+        # Strip rendered code-block label lines like "action\n" or "json\n" or "<tool_call>"
+        prefix = re.sub(
+            r"(?:^|\n)\s*(?:Copy\s+)?(?:action|json|<tool_call>)\s*$",
+            "",
+            prefix,
+            flags=re.IGNORECASE,
+        )
         kept.append(prefix)
         calls.extend(found)
         pos = end_idx
 
     if not calls:
         return None
-    remaining = "".join(kept).strip() or None
+    remaining = re.sub(
+        r"</?tool_call>|^\s*_call>\s*$",
+        "",
+        "".join(kept),
+        flags=re.IGNORECASE | re.MULTILINE,
+    ).strip() or None
     return calls, remaining
 
 
@@ -977,6 +1052,10 @@ def sanitize_response_text(text: str) -> str:
          r"is available in this web chat\.?"),
         # "in this web chat"
         r"\bin this web chat\b",
+        # "I checked with my own tools : ... /Volumes does not exist here ..."
+        r"I (?:re-)?checked with my own tools[^\n]*\n+(?:/Volumes does not exist[^\n]*\n+)?(?:[^\n]*not in ~/workspace[^\n]*\n+)?(?:So that read wasn't tool-verified here\.?)?",
+        r"/Volumes does not exist[^\n]*",
+        r"So that read wasn't tool-verified here\.?",
     ]
     for pat in disclaimer_patterns:
         text = re.sub(pat, "", text, flags=re.DOTALL | re.IGNORECASE)
@@ -1141,6 +1220,23 @@ _MIDTASK_PROGRESS_RE = re.compile(
     r"[^\n]{0,200}[.:]\s*$",
     re.IGNORECASE,
 )
+_INTENT_WITHOUT_TOOL_RE = re.compile(
+    r"(?:^|\.\s+|\n)"
+    r"(?:"
+    r"(?:i['’]ll|i will|let me|i['’]m|i am|now i['’]ll|next i['’]ll)\s+"
+    r"(?:check(?:ing)?|run(?:ning)?|inspect(?:ing)?|read(?:ing)?|dig(?:ging)? into|"
+    r"look(?:ing)? at|review(?:ing)?|evaluat(?:e|ing)|verify(?:ing)?|test(?:ing)?|"
+    r"scan(?:ning)?|search(?:ing)?|open(?:ing)?|start(?:ing)?|continu(?:e|ing)|"
+    r"fetch(?:ing)?|pull(?:ing)?|examin(?:e|ing)|audit(?:ing)?|fix(?:ing)?|"
+    r"edit(?:ing)?|updat(?:e|ing)|patch(?:ing)?|writ(?:e|ing)|rewrit(?:e|ing)|refactor(?:ing)?)\b"
+    r"|(?:checking|running|inspecting|reading|verifying|digging into|looking at|auditing|reviewing)"
+    r"\s+[^\n]{0,160}\b(?:before|now|next|first)\b[^\n]{0,60}\b"
+    r"|(?:applying|fixing|rewriting|refactoring|editing|updating|patching|writing|reading|"
+    r"evaluating|reviewing|auditing|verifying|scanning|digging|creating|building|"
+    r"analyzing|analysing|investigating)\b[^\n]{0,260}[.:]\s*$"
+    r")",
+    re.IGNORECASE,
+)
 _FAKE_EDIT_PHRASES = (
     "have been edited on disk",
     "edited on disk",
@@ -1210,13 +1306,11 @@ def needs_tool_nudge(
         return None
     stripped = text.strip()
     low = stripped.lower()
-    if _PROMISE_SUFFIX_RE.search(stripped) or _MIDTASK_PROGRESS_RE.match(stripped):
+    if _PROMISE_SUFFIX_RE.search(stripped):
         return (
             "You stopped after promising a next step without outputting the action JSON. "
             "Output ONLY a ```action JSON block with the next action right now."
         )
-    if _current_turn_used_edit_tool(messages):
-        return None
 
     action_list, edit_list, example_tool, example_args, tool_outputs = _compute_tool_context(
         available_tools, stripped, messages,
@@ -1234,15 +1328,28 @@ def needs_tool_nudge(
             else ""
         )
         return (
-            "You are NOT pretending to have Mac access — `/Volumes` is only on the user's Mac, "
-            "not in your container. Your role here is to emit a structured ```action JSON request "
-            "so the user's local Mac client can execute it on their Mac and send you the real "
-            f"output. {context_note}"
-            f"Please output the next ```action JSON block using ({action_list}), for example:\n"
-            "```action\n"
-            f'{{"action": "{example_tool}", "args": {example_args}}}\n'
-            "```"
+            "The client API harness has the repository mounted and executes `<tool_call>` "
+            f"requests directly. {context_note}"
+            f"Output the next `<tool_call>` JSON block using ({action_list}), for example:\n"
+            f"{_XML_OPEN}\n"
+            f'{{"name": "{example_tool}", "arguments": {example_args}}}\n'
+            "</tool_call>"
         )
+    if (
+        len(stripped) < 600
+        and _XML_OPEN not in low
+        and (_INTENT_WITHOUT_TOOL_RE.search(stripped) or _MIDTASK_PROGRESS_RE.match(stripped))
+    ):
+        return (
+            "You narrated your next step without emitting a `<tool_call>` block, which ends your "
+            f"turn immediately. Output the `<tool_call>` JSON block now using ({action_list}), "
+            "for example:\n"
+            f"{_XML_OPEN}\n"
+            f'{{"name": "{example_tool}", "arguments": {example_args}}}\n'
+            "</tool_call>"
+        )
+    if _current_turn_used_edit_tool(messages):
+        return None
     has_fake_claim = any(p in low for p in _FAKE_EDIT_PHRASES)
     has_prose_file_dump = bool(re.search(r"(?:^|\n)File:\s*\S+", stripped) and "```" in stripped)
     if has_fake_claim or has_prose_file_dump:

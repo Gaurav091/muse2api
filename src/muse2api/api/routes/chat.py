@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
@@ -41,6 +42,34 @@ def _sse(payload: dict[str, Any] | str) -> bytes:
     return f"data: {data}\n\n".encode()
 
 
+def _derive_conversation_hint(request: Request, body: ChatCompletionRequest) -> str | None:
+    """Return explicit conversation key, or derive one for multi-turn tool sessions."""
+    explicit = conversation_key(request, body.user)
+    if explicit:
+        return explicit
+    if not body.tools:
+        return None
+    session_hdr = (
+        request.headers.get("x-session-id")
+        or request.headers.get("x-conversation-id")
+        or ""
+    ).strip()
+    if session_hdr:
+        return f"{getattr(request.state, 'key_id', '')}:sess:{session_hdr}"
+    seed_parts: list[str] = []
+    for m in body.messages:
+        if m.role in ("system", "developer", "user"):
+            txt = _user_text_from_message(m) or ""
+            if txt:
+                seed_parts.append(f"{m.role}:{txt[:500]}")
+        if len(seed_parts) >= 2:
+            break
+    if not seed_parts:
+        return None
+    digest = hashlib.sha256("\n".join(seed_parts).encode()).hexdigest()[:16]
+    return f"{getattr(request.state, 'key_id', '')}:tools:{digest}"
+
+
 async def _build_chat_request(request: Request, body: ChatCompletionRequest,
                               svc: Services, flat: FlatPrompt) -> tuple[ChatRequest, asyncio.Event]:
     """Assemble the upstream ChatRequest from the flattened message payload."""
@@ -52,7 +81,7 @@ async def _build_chat_request(request: Request, body: ChatCompletionRequest,
         images=images,
         timeout=svc.settings.chat_timeout,
         first_token_timeout=svc.settings.first_token_timeout,
-        conversation_hint=conversation_key(request, body.user),
+        conversation_hint=_derive_conversation_hint(request, body),
         turns=message_turns([m.model_dump() for m in body.messages]),
         cancel=cancel,
     )
@@ -263,17 +292,70 @@ def _latest_user_text(body: ChatCompletionRequest) -> str:
     return ""
 
 
+def _parse_tool_args(fn: dict[str, Any]) -> tuple[str, str]:
+    """Parse tool name and target from a function dict.
+
+    Returns: (name_lower, normalized_target) or (\"\", \"\") when unavailable.
+    """
+    name = str(fn.get("name", "")).lower()
+    try:
+        args = json.loads(fn.get("arguments") or "{}")
+    except (TypeError, ValueError):
+        args = {}
+    target = str(
+        args.get("filePath") or args.get("path") or args.get("command") or "",
+    ).strip()
+    return name, target
+
+
+def _already_called_keys(raw_msgs: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    """Return (tool_name_lower, normalized_target) pairs already run in the current turn."""
+    seen: set[tuple[str, str]] = set()
+    for m in reversed(raw_msgs):
+        if m.get("role") == "user":
+            break
+        for tc in m.get("tool_calls") or []:
+            fn = tc.get("function") or {}
+            name, target = _parse_tool_args(fn)
+            if name and target:
+                seen.add((name, target))
+    return seen
+
+
+def _is_duplicate_fallback(
+    calls: list[dict[str, Any]], seen: set[tuple[str, str]],
+) -> bool:
+    """True when every synthesized call repeats one already executed this turn."""
+    if not seen:
+        return False
+    for tc in calls:
+        fn = tc.get("function") or {}
+        name = str(fn.get("name", "")).lower()
+        try:
+            args = json.loads(fn.get("arguments") or "{}")
+        except (TypeError, ValueError):
+            args = {}
+        target = str(
+            args.get("filePath") or args.get("path") or args.get("command") or "",
+        ).strip()
+        if (name, target) not in seen:
+            return False
+    return True
+
+
 def _fallback_from_candidates(
     candidates: tuple[str, ...],
     tool_names: list[str],
     effective_q: str,
+    raw_msgs: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None, str] | None:
-    """Try synthesizing fallback tool calls from candidate responses."""
+    """Try synthesizing non-duplicate fallback tool calls from candidate responses."""
     if not effective_q:
         return None
+    seen = _already_called_keys(raw_msgs or [])
     for candidate in candidates:
         calls, rem = extract_tool_calls(candidate, tool_names, user_query=effective_q)
-        if calls:
+        if calls and not _is_duplicate_fallback(calls, seen):
             return calls, rem, candidate
     return None
 
@@ -300,8 +382,8 @@ async def _try_tool_nudge(
     if calls:
         return calls, remaining, nudged_text
 
-    if is_refusal(nudged_text) and (retry_nudge := needs_tool_nudge(nudged_text, raw_msgs, tool_names)):
-        log.info("tool_nudge retry after refusal (len=%d)", len(nudged_text))
+    if retry_nudge := needs_tool_nudge(nudged_text, raw_msgs, tool_names):
+        log.info("tool_nudge retry after incomplete turn (len=%d)", len(nudged_text))
         nudged_text = await _run_nudge_once(
             svc, body, request_hint, raw_msgs, nudged_text, retry_nudge, cancel,
         )
@@ -309,7 +391,9 @@ async def _try_tool_nudge(
         if calls:
             return calls, remaining, nudged_text
 
-    fb = _fallback_from_candidates((nudged_text, produced), tool_names, user_q or _latest_user_text(body))
+    fb = _fallback_from_candidates(
+        (nudged_text, produced), tool_names, user_q or _latest_user_text(body), raw_msgs,
+    )
     if fb is not None:
         return fb
 

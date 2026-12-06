@@ -47,6 +47,18 @@ def test_followup_rejects_a_different_history():
     assert followup_text(first, first) is None
 
 
+def test_followup_preserves_tool_results():
+    first = message_turns([{"role": "user", "content": "check status"}])
+    second = message_turns([
+        {"role": "user", "content": "check status"},
+        {"role": "assistant", "tool_calls": [{"function": {"name": "shell", "arguments": '{"command": "git status -s"}'}}]},
+        {"role": "tool", "name": "shell", "content": "M a.py"},
+    ])
+    out = followup_text(first, second)
+    assert out is not None
+    assert "M a.py" in out
+
+
 def test_thread_url_ignores_the_new_thread_page():
     from muse2api.drivers.browser.driver import is_thread_url
 
