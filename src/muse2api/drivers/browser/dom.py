@@ -262,6 +262,7 @@ __all__ = [
     "BUBBLE_READ_LIMIT",
     "CHAT_STATE",
     "STATE_DRAIN",
+    "parse_usage_text",
 ]
 
 
