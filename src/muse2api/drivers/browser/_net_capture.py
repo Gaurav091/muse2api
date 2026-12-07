@@ -72,10 +72,12 @@ async def enable_on(session: Any) -> None:
         log.warning("[NET-CAPTURE] could not arm: %s", exc)
 
 
-def _on_request(msg: dict[str, Any]) -> None:
+def _on_request(params: dict[str, Any]) -> None:
+    """CDP hands listeners the event PARAMS object (cdp._safe_callback), not the
+    ``{method, params}`` envelope — accept both shapes."""
     try:
-        params = msg.get("params", {})
-        req = params.get("request", {})
+        msg = params.get("params", params) if isinstance(params, dict) else {}
+        req = msg.get("request", {})
         url = str(req.get("url", ""))
         if not _interesting(url):
             return

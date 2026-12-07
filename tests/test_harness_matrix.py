@@ -349,12 +349,19 @@ def test_net_capture_is_off_by_default_and_logs_xhr(monkeypatch):
                 "method": "GET", "url": "https://muse.ai/static/app.js",
             }},
         })
+        # CDP hands listeners the params object directly (cdp._safe_callback)
+        _net_capture._on_request({
+            "type": "Fetch", "request": {
+                "method": "GET", "url": "https://muse.ai/api/threads", "postData": "",
+            },
+        })
     finally:
         _net_capture.log.removeHandler(rec)
 
-    assert len(captured) == 1
+    assert len(captured) == 2
     assert "POST https://muse.ai/api/chat/send" in captured[0]
     assert 'body={"prompt":"hi"}' in captured[0]
+    assert "GET https://muse.ai/api/threads" in captured[1]
 
 
 def test_net_capture_reads_the_dot_env_fallback(tmp_path, monkeypatch):
