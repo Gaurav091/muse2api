@@ -71,6 +71,12 @@ def _delta_after(text: str, previous: str) -> str:
     return ""
 
 
+# Drain-NULL streak after which the observer is reconciled against the legacy
+# full-document read: a dead watcher (JS error, SPA swap) must never stall a
+# stream, and a full read every ~1.5s of quiet costs nothing.
+_RECONCILE_EVERY = 30
+
+
 async def _poll_stream(drv: Any, tab: Tab, req: ChatRequest,
                        state: _StreamState) -> tuple[_StreamState, bool, str | None]:
     """Poll the tab once; returns (state, finished, delta)."""
@@ -79,7 +85,9 @@ async def _poll_stream(drv: Any, tab: Tab, req: ChatRequest,
     elapsed = time.monotonic() - state.started
     drv._enforce_stream_deadlines(req, elapsed, got_first=state.got_first)
     await asyncio.sleep(POLL_INTERVAL)
-    st = await drv._state(tab)
+    drv._reconcile_due = state.polls % _RECONCILE_EVERY == 0
+    state.polls += 1
+    st = await drv._state(tab, full=drv._reconcile_due)
     if st.get("approval"):
         await drv._deny_approvals(tab)
         return state, False, None

@@ -252,3 +252,62 @@ def test_chat_state_reads_a_bounded_tail_and_caches_scrollers():
     assert "generating ? ''" in dom.CHAT_STATE                  # body.innerText gated
     assert STABLE_POLLS_DONE == 2                               # tail settled in ~0.3s
     assert "e.scrollHeight" in dom.CHAT_STATE                   # growth-guarded scroll
+
+
+def test_state_drain_is_the_fast_path_with_a_reconciliation_net():
+    """The stream poll drains the observer queue; a periodic full read reconciles."""
+    from muse2api.drivers.browser import dom
+    from muse2api.drivers.browser._driver_hot import _state
+    from muse2api.drivers.browser._driver_types import POLL_INTERVAL, _StreamState
+
+    class _FakeSession:
+        def __init__(self, drain_results):
+            self.results = list(drain_results)
+            self.calls = 0
+
+        async def evaluate(self, script):
+            self.calls += 1
+            if script == dom.STATE_DRAIN and self.results:
+                return self.results.pop(0)
+            return {"lastText": "full-read", "agentCount": 3, "bubbleTexts": ["a", "b", "full-read"]}
+
+    class _Tab:
+        def __init__(self, session):
+            self.session = session
+
+    class _Drv:
+        _reconcile_due = False
+
+        @staticmethod
+        def _quota_hint_snippet(tail):
+            return None
+
+    async def _run():
+        # Fast path: a drained snapshot returns without the full read.
+        sess = _FakeSession([{"agentCount": 2, "lastText": "hi", "bubbleTexts": ["hi"]}])
+        tab = _Tab(sess)
+        st = await _state(_Drv(), tab)
+        assert st == {"agentCount": 2, "lastText": "hi", "bubbleTexts": ["hi"]}
+        assert sess.calls == 1
+
+        # Drain returns null (nothing changed): no DOM walk, empty state.
+        sess = _FakeSession([None])
+        st = await _state(_Drv(), _Tab(sess))
+        assert st == {}
+        assert sess.calls == 1
+
+        # full=True forces the legacy read (the periodic reconciliation).
+        sess = _FakeSession([{"agentCount": 9, "lastText": "stale", "bubbleTexts": []}])
+        st = await _state(_Drv(), _Tab(sess), full=True)
+        assert st["lastText"] == "full-read"
+        assert sess.calls == 1
+
+    import asyncio
+
+    asyncio.run(_run())
+
+    assert POLL_INTERVAL <= 0.05                       # cheap drain, fast wakeups
+    assert "MutationObserver" in dom.STATE_DRAIN       # in-page compute
+    assert "window.__muse_queue" in dom.STATE_DRAIN    # queue drain
+    st = _StreamState(base_count=0, base_text="", started=0.0)
+    assert st.polls == 0                               # reconcile counter exists

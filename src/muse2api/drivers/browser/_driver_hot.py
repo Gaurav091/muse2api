@@ -151,7 +151,20 @@ def _quota_hint_snippet(drv: Any, tail: str) -> tuple[str, str] | None:
     return hit, snippet
 
 
-async def _state(drv: Any, tab: Tab) -> dict[str, Any]:
+async def _state(drv: Any, tab: Tab, *, full: bool = False) -> dict[str, Any]:
+    """Current chat state.
+
+    Fast path: one cheap evaluate that drains the MutationObserver queue the
+    page maintains (``STATE_DRAIN``) — no DOM walk. ``full=True`` forces the
+    legacy full-document read: the periodic reconciliation the poll loop runs
+    so a silently-dead observer can never stall a stream.
+    """
+    if not full:
+        drained = await tab.session.evaluate(dom.STATE_DRAIN)
+        if isinstance(drained, dict) and drained:
+            return drained
+        if drained is None and not getattr(drv, "_reconcile_due", None):
+            return {}
     state: dict[str, Any] = await tab.session.evaluate(dom.CHAT_STATE) or {}
     tail = state.get("tail", "")
     hint = drv._quota_hint_snippet(tail)

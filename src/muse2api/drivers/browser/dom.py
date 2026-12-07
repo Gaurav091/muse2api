@@ -13,7 +13,6 @@ from ._dom_quota import parse_usage_text
 
 INPUT = "textarea"
 AGENT_BUBBLE = 'div[class*="hatch-agent-bubble-bg"]'
-
 # How many tail bubbles CHAT_STATE reads per poll. innerText forces layout per
 # bubble; the stream loop only consumes the new ones (usually one or two).
 BUBBLE_READ_LIMIT = 6
@@ -255,6 +254,79 @@ QUOTA_DIALOG_TEXT = """(() => {
 })()"""
 
 
+
+
 __all__ = [
-    "parse_usage_text",
+    "AGENT_BUBBLE",
+    "ATTACHMENT",
+    "BUBBLE_READ_LIMIT",
+    "CHAT_STATE",
+    "STATE_DRAIN",
 ]
+
+
+# Event-driven replacement for the CHAT_STATE poll: a MutationObserver computes
+# the same payload in-page on every DOM mutation (batched to >=20ms apart) and
+# queues it; the Python side drains the queue with one cheap evaluate per poll
+# instead of re-walking the DOM. Returns the LATEST queued snapshot (the delta
+# math in Python tolerates skipped intermediates), or null when nothing changed.
+# The watcher installs itself on first call and survives thread switches;
+# a page reload clears it and the next call reinstalls.
+STATE_DRAIN = f"""(() => {{
+  const q = window.__muse_queue || (window.__muse_queue = []);
+  if (!window.__muse_watching) {{
+    window.__muse_watching = true;
+    let last_compute = 0;
+    const compute = () => {{
+      const now = (typeof Date !== 'undefined') ? Date.now() : 0;
+      if (now && now - last_compute < 20) return;
+      last_compute = now;
+      let scrollers = window.__muse_scrollers;
+      if (!scrollers) {{
+        scrollers = [...document.querySelectorAll('*')].filter(e => {{
+          const s = getComputedStyle(e);
+          return (s.overflowY === 'auto' || s.overflowY === 'scroll') && e.scrollHeight > e.clientHeight + 50;
+        }});
+        window.__muse_scrollers = scrollers;
+        window.__muse_scroller_heights = scrollers.map(e => e.scrollHeight);
+      }}
+      let grew = false;
+      for (let i = 0; i < scrollers.length; i++) {{
+        const e = scrollers[i];
+        if (!e.isConnected) {{ window.__muse_scrollers = null; grew = true; break; }}
+        const sh = e.scrollHeight;
+        if (sh !== window.__muse_scroller_heights[i]) {{ grew = true; window.__muse_scroller_heights[i] = sh; }}
+      }}
+      if (grew) {{ for (const e of scrollers) {{ e.scrollTop = e.scrollHeight; }} }}
+      const bubbles = [...document.querySelectorAll({q(AGENT_BUBBLE)})];
+      const readFrom = Math.max(0, bubbles.length - {BUBBLE_READ_LIMIT});
+      const bubbleTexts = bubbles.slice(readFrom).map(b => (b.innerText || '').trim());
+      const last = bubbleTexts.length ? bubbleTexts[bubbleTexts.length - 1] : '';
+      const generating = !!document.querySelector({q(STOP_BUTTON)});
+      const atts = [...document.querySelectorAll({q(ATTACHMENT)})].map(a => {{
+        const v = a.querySelector('video'), i = a.querySelector('img');
+        const m = v || i;
+        return {{
+          tid: a.getAttribute('data-testid') || '',
+          kind: v ? 'video' : (i ? 'image' : 'unknown'),
+          src: m ? (m.currentSrc || m.src || '') : '',
+          w: m ? (m.videoWidth || m.naturalWidth || 0) : 0,
+          h: m ? (m.videoHeight || m.naturalHeight || 0) : 0,
+        }};
+      }});
+      const tail = generating ? '' : (document.body ? document.body.innerText.slice(-600) : '');
+      window.__muse_queue.push({{ agentCount: bubbles.length, lastText: last, bubbleTexts,
+            generating,
+            approval: !!document.querySelector({q(APPROVAL_CARD)}),
+            attachments: atts, tail }});
+      if (window.__muse_queue.length > 8) window.__muse_queue.shift();
+    }};
+    const obs = new MutationObserver(compute);
+    obs.observe(document.body, {{ childList: true, subtree: true, characterData: true }});
+    compute();
+    const fresh = q.splice(0, q.length);
+    return fresh.length ? fresh[fresh.length - 1] : null;
+  }}
+  const drained = q.splice(0, q.length);
+  return drained.length ? drained[drained.length - 1] : null;
+}})()"""

@@ -121,7 +121,7 @@ async def _finish_chat(driver, fast, monkeypatch, req):
     async def begin(acc, r):
         return tab, {"agentCount": 0, "lastText": ""}
 
-    async def state(t):
+    async def state(t, *, full: bool = False):
         return {"agentCount": 1, "lastText": "hello", "generating": False}
 
     async def href(t):
@@ -190,7 +190,7 @@ async def test_multi_bubble_reply_preserves_opening_of_second_bubble(driver, fas
     async def begin(acc, r):
         return tab, {"agentCount": 0, "lastText": "", "bubbleTexts": []}
 
-    async def state(t):
+    async def state(t, *, full: bool = False):
         return next(states, last_state)
 
     monkeypatch.setattr(driver, "_begin_chat", begin)
