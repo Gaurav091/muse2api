@@ -24,6 +24,7 @@ from muse2api.core._tools_constants import _XML_OPEN
 from muse2api.core._tools_prompt import _pick_tool, format_tools_prompt
 from muse2api.core.prompt import flatten_messages
 from muse2api.core.tools import extract_tool_calls
+from tests.test_browser_tabs import driver as driver  # noqa: F401
 from muse2api.drivers.browser._driver_types import Tab
 
 
@@ -378,3 +379,28 @@ def test_net_capture_reads_the_dot_env_fallback(tmp_path, monkeypatch):
     env.write_text("MUSE2API_WARM_THREADS=2\n", encoding="utf-8")
     monkeypatch.setattr(_net_capture, "_env_cache", None)
     assert _net_capture.capture_enabled() is False
+
+
+def test_driver_state_delegate_accepts_full_kwarg(driver):
+    """The delegate path (driver._state) must forward `full` — the TypeError that
+    stopped every streaming response lived in _BrowserDriverDelegates._state,
+    which my direct _driver_hot test bypassed."""
+    import asyncio
+
+    from muse2api.drivers.browser.dom import STATE_DRAIN
+    from muse2api.drivers.browser.driver import _Tab
+
+    class _DrainSession:
+        async def evaluate(self, script):
+            if script == STATE_DRAIN:
+                return None
+            return {"lastText": "x", "agentCount": 1, "bubbleTexts": ["x"], "tail": ""}
+
+    async def _run():
+        tab = _Tab("acc", "ctx", "t0", _DrainSession())
+        st = await driver._state(tab)
+        assert st == {}
+        st = await driver._state(tab, full=True)
+        assert st["lastText"] == "x"
+
+    asyncio.run(_run())

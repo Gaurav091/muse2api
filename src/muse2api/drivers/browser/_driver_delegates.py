@@ -126,8 +126,8 @@ class _BrowserDriverDelegates(MuseDriver):
     def _quota_hint_snippet(self, tail: str) -> tuple[str, str] | None:
         return _driver_hot._quota_hint_snippet(self, tail)
 
-    async def _state(self, tab: Tab) -> dict[str, Any]:
-        return await _driver_hot._state(self, tab)
+    async def _state(self, tab: Tab, *, full: bool = False) -> dict[str, Any]:
+        return await _driver_hot._state(self, tab, full=full)
 
     async def _prepare(self, tab: Tab, prompt: str, images: list[InputImage]) -> dict[str, Any]:
         return await _driver_hot._prepare(self, tab, prompt, images)
