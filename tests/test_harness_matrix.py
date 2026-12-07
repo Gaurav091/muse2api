@@ -15,6 +15,7 @@ user reported through Claude Code.
 from __future__ import annotations
 
 import json
+from typing import cast
 
 import muse2api.core.prompt as prompt_mod
 from muse2api.core._tools_adapt import _adapt_tool_args, _normalize_tool_name
@@ -22,6 +23,7 @@ from muse2api.core._tools_constants import _XML_OPEN
 from muse2api.core._tools_prompt import _pick_tool, format_tools_prompt
 from muse2api.core.prompt import flatten_messages
 from muse2api.core.tools import extract_tool_calls
+from muse2api.drivers.browser._driver_types import Tab
 
 
 def _fn(name: str, props: dict, required: list | None = None) -> dict:
@@ -285,20 +287,19 @@ def test_state_drain_is_the_fast_path_with_a_reconciliation_net():
     async def _run():
         # Fast path: a drained snapshot returns without the full read.
         sess = _FakeSession([{"agentCount": 2, "lastText": "hi", "bubbleTexts": ["hi"]}])
-        tab = _Tab(sess)
-        st = await _state(_Drv(), tab)
+        st = await _state(_Drv(), cast(Tab, _Tab(sess)))
         assert st == {"agentCount": 2, "lastText": "hi", "bubbleTexts": ["hi"]}
         assert sess.calls == 1
 
         # Drain returns null (nothing changed): no DOM walk, empty state.
         sess = _FakeSession([None])
-        st = await _state(_Drv(), _Tab(sess))
+        st = await _state(_Drv(), cast(Tab, _Tab(sess)))
         assert st == {}
         assert sess.calls == 1
 
         # full=True forces the legacy read (the periodic reconciliation).
         sess = _FakeSession([{"agentCount": 9, "lastText": "stale", "bubbleTexts": []}])
-        st = await _state(_Drv(), _Tab(sess), full=True)
+        st = await _state(_Drv(), cast(Tab, _Tab(sess)), full=True)
         assert st["lastText"] == "full-read"
         assert sess.calls == 1
 
