@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
+
+from tests.test_browser_tabs import driver as driver  # noqa: F401
 
 import muse2api.core.prompt as prompt_mod
 from muse2api.core._tools_adapt import _adapt_tool_args, _normalize_tool_name
@@ -24,7 +26,6 @@ from muse2api.core._tools_constants import _XML_OPEN
 from muse2api.core._tools_prompt import _pick_tool, format_tools_prompt
 from muse2api.core.prompt import flatten_messages
 from muse2api.core.tools import extract_tool_calls
-from tests.test_browser_tabs import driver as driver  # noqa: F401
 from muse2api.drivers.browser._driver_types import Tab
 
 
@@ -397,7 +398,7 @@ def test_driver_state_delegate_accepts_full_kwarg(driver):
             return {"lastText": "x", "agentCount": 1, "bubbleTexts": ["x"], "tail": ""}
 
     async def _run():
-        tab = _Tab("acc", "ctx", "t0", _DrainSession())
+        tab = _Tab("acc", "ctx", "t0", cast("Any", _DrainSession()))
         st = await driver._state(tab)
         assert st == {}
         st = await driver._state(tab, full=True)
