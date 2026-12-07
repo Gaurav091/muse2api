@@ -114,14 +114,37 @@ def _rename_schema_group(
             return
 
 
+_EDIT_TEXT_CAMEL: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("old_string", ("oldString", "oldText")),
+    ("new_string", ("newString", "newText")),
+    ("replace_all", ("replaceAll",)),
+)
+
+
+def _adapt_edit_text_to_schema(adapted: dict[str, Any], schema_keys: set[str]) -> dict[str, Any]:
+    """Rename snake_case edit keys to whichever camelCase the schema declares.
+
+    OpenCode spells them ``oldText``/``newText`` while Claude Code uses
+    ``oldString``/``newString``; the schema — not a guess — picks the target.
+    """
+    for snake, variants in _EDIT_TEXT_CAMEL:
+        if snake not in adapted:
+            continue
+        target = next((v for v in variants if v in schema_keys), None)
+        if target is not None:
+            adapted[target] = adapted.pop(snake)
+    return adapted
+
+
 def _adapt_from_schema(adapted: dict[str, Any], schema_keys: set[str]) -> dict[str, Any]:
     """Normalize tool arguments using the harness's declared JSON-schema property keys."""
     _rename_schema_group(adapted, schema_keys, _PATH_ALIASES)
     _rename_schema_group(adapted, schema_keys, _CMD_ALIASES)
     _rename_schema_group(adapted, schema_keys, ("pattern", "query", "regex", "search"))
+    _adapt_edit_text_to_schema(adapted, schema_keys)
     if any(k in schema_keys for k in ("old_string", "new_string", "replace_all")):
         _adapt_patch_args(adapted)
-    elif any(k in schema_keys for k in ("oldString", "newString", "replaceAll")):
+    elif any(k in schema_keys for k in ("oldString", "newString", "oldText", "newText", "replaceAll")):
         _adapt_edit_args(adapted)
     if "file_glob" in schema_keys:
         _adapt_search_files_args(adapted)

@@ -1,0 +1,213 @@
+"""Cross-harness compatibility matrix: Claude Code, Hermes, opencode, Cline,
+Codex, Cursor, Roo Code, Windsurf.
+
+Each harness differs in three places that must all work together:
+  1. its SYSTEM PREAMBLE (condensed to project guidance, never a conflict),
+  2. its TOOL PARAMETER NAMES (the prompt example must teach the declared
+     names — a hardcoded example taught wrong names and stalled tasks),
+  3. its TOOL NAME and ARGUMENT SPELLINGS in the model's reply (aliases
+     must resolve to the client's declared tool, and adapt to its schema).
+
+A dropped alias silently kills the loop mid-task — the same stall class the
+user reported through Claude Code.
+"""
+
+from __future__ import annotations
+
+import json
+
+import muse2api.core.prompt as prompt_mod
+from muse2api.core._tools_adapt import _adapt_tool_args, _normalize_tool_name
+from muse2api.core._tools_constants import _XML_OPEN
+from muse2api.core._tools_prompt import _pick_tool, format_tools_prompt
+from muse2api.core.prompt import flatten_messages
+from muse2api.core.tools import extract_tool_calls
+
+
+def _fn(name: str, props: dict, required: list | None = None) -> dict:
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "parameters": {"type": "object", "properties": props, "required": required or list(props)},
+        },
+    }
+
+
+def _block(name: str, args: dict) -> str:
+    """One tool call in the harness's block format (one JSON object per block)."""
+    body = json.dumps({'name': name, 'arguments': args})
+    close = '</' + _XML_OPEN[1:]
+    return _XML_OPEN + chr(10) + body + chr(10) + close
+
+
+def _run_call(tools: list[dict], reply: str, available: list[str],
+              schemas: dict | None = None) -> list[tuple[str, dict]]:
+    """Parse a model reply into (tool_name, adapted_args) as the client would run it."""
+    calls, _ = extract_tool_calls(reply, available, tool_schemas=schemas)
+    assert calls is not None, "no tool calls parsed from the reply"
+    out = []
+    for c in calls:
+        fn = c["function"]
+        name = _normalize_tool_name(fn["name"], available)
+        assert name is not None, f"tool alias {fn['name']!r} dropped for {available}"
+        args = json.loads(fn["arguments"]) if isinstance(fn["arguments"], str) else fn["arguments"]
+        keys = set(schemas.get(name, set())) if schemas else None
+        out.append((name, _adapt_tool_args(name, args, keys)))
+    return out
+
+
+def test_claude_code_shape() -> None:
+    tools = [
+        _fn("Read", {"file_path": {"type": "string"}}, ["file_path"]),
+        _fn("Edit", {"file_path": {"type": "string"}, "old_string": {"type": "string"},
+                     "new_string": {"type": "string"}}),
+        _fn("Bash", {"command": {"type": "string"}}, ["command"]),
+        _fn("Glob", {"pattern": {"type": "string"}}, ["pattern"]),
+    ]
+    schemas = {"Read": {"file_path"}, "Bash": {"command"}, "Glob": {"pattern"}}
+    out = _run_call(
+        tools,
+        "Reading it.\n" + _block("Read", {"filePath": "AGENTS.md"}) + "\n"
+        + _block("Bash", {"command": "git status -s"}),
+        ["Read", "Edit", "Bash", "Glob"],
+        schemas,
+    )
+    assert out[0] == ("Read", {"file_path": "AGENTS.md"})   # camelCase adapted
+    assert out[1] == ("Bash", {"command": "git status -s"})
+
+
+def test_hermes_shape() -> None:
+    tools = [
+        _fn("terminal", {"command": {"type": "string"}}, ["command"]),
+        _fn("read_file", {"path": {"type": "string"}}, ["path"]),
+        _fn("write_file", {"path": {"type": "string"}, "content": {"type": "string"}}),
+        _fn("patch", {"path": {"type": "string"}, "old_string": {"type": "string"},
+                      "new_string": {"type": "string"}}),
+        _fn("search_files", {"pattern": {"type": "string"}, "file_glob": {"type": "string"}}),
+    ]
+    available = ["terminal", "read_file", "write_file", "patch", "search_files"]
+    out = _run_call(
+        tools,
+        _block("read_file", {"path": "AGENTS.md"}) + "\n"
+        + _block("patch", {"path": "a.py", "oldString": "1", "newString": "2"}),
+        available,
+    )
+    assert out[0] == ("read_file", {"path": "AGENTS.md"})
+    # camelCase patch keys adapt back to Hermes' snake_case
+    assert out[1] == ("patch", {"path": "a.py", "old_string": "1", "new_string": "2"})
+
+
+def test_opencode_shape() -> None:
+    tools = [
+        _fn("shell", {"command": {"type": "string"}}, ["command"]),
+        _fn("read", {"path": {"type": "string"}}, ["path"]),
+        _fn("write", {"path": {"type": "string"}, "content": {"type": "string"}}),
+        _fn("edit", {"path": {"type": "string"}, "oldText": {"type": "string"},
+                     "newText": {"type": "string"}}),
+        _fn("grep", {"pattern": {"type": "string"}, "include": {"type": "string"}}),
+        _fn("list", {"path": {"type": "string"}}),
+    ]
+    available = ["shell", "read", "write", "edit", "grep", "list"]
+    schemas = {"edit": {"path", "oldText", "newText"}, "grep": {"pattern", "include"}}
+    out = _run_call(
+        tools,
+        _block("edit", {"path": "a.py", "old_string": "1", "new_string": "2"}) + "\n"
+        + _block("grep", {"pattern": "TODO", "file_glob": "*.py"}),
+        available,
+        schemas,
+    )
+    assert out[0] == ("edit", {"path": "a.py", "oldText": "1", "newText": "2"})
+    assert out[1] == ("grep", {"pattern": "TODO", "include": "*.py"})
+    # the model's natural list names must reach opencode's `list`
+    assert _pick_tool(available, "glob") == "list"
+    assert _pick_tool(available, "list_files") == "list"
+
+
+def test_cline_shape() -> None:
+    tools = [
+        _fn("execute_command", {"command": {"type": "string"}}, ["command"]),
+        _fn("read_file", {"path": {"type": "string"}}, ["path"]),
+        _fn("write_to_file", {"path": {"type": "string"}, "content": {"type": "string"}}),
+        _fn("replace_in_file", {"path": {"type": "string"}}),
+    ]
+    available = ["execute_command", "read_file", "write_to_file", "replace_in_file"]
+    out = _run_call(
+        tools,
+        _block("write_file", {"path": "a.py", "content": "x"}),
+        available,
+    )
+    # the model naturally says write_file for write_to_file — that alias used to
+    # resolve to None and drop the call mid-task
+    assert out[0] == ("write_to_file", {"path": "a.py", "content": "x"})
+
+
+def test_codex_cursor_roo_windsurf_shapes() -> None:
+    # Codex CLI: shell + apply_patch
+    codex = [_fn("shell", {"command": {"type": "string"}}),
+             _fn("apply_patch", {"input": {"type": "string"}})]
+    out = _run_call(
+        codex,
+        _block("patch", {"input": "*** Begin Patch"}),
+        ["shell", "apply_patch"],
+    )
+    assert out[0] == ("apply_patch", {"input": "*** Begin Patch"})
+
+    # Roo Code: execute_command + read_file + write_to_file
+    roo = [_fn("execute_command", {"command": {"type": "string"}}),
+           _fn("read_file", {"path": {"type": "string"}}),
+           _fn("write_to_file", {"path": {"type": "string"}, "content": {"type": "string"}})]
+    out = _run_call(
+        roo,
+        _block("write_file", {"path": "a.py", "content": "x"}),
+        ["execute_command", "read_file", "write_to_file"],
+    )
+    assert out[0] == ("write_to_file", {"path": "a.py", "content": "x"})
+
+    # Cursor / Windsurf: run_command + str_replace_editor
+    cursor = [_fn("run_command", {"command": {"type": "string"}}),
+              _fn("str_replace_editor", {"path": {"type": "string"}})]
+    out = _run_call(
+        cursor,
+        _block("edit", {"path": "a.py"}),
+        ["run_command", "str_replace_editor"],
+    )
+    assert out[0] == ("str_replace_editor", {"path": "a.py"})
+
+
+def test_harness_preambles_are_condensed_not_refused(monkeypatch) -> None:
+    """Each harness's system marker condenses to project guidance, never to a conflict."""
+
+    def _fake_grounding(_messages, *, tool_mode: bool = False) -> str:
+        return "MATCH /repo/AGENTS.md (workspace)"
+
+    monkeypatch.setattr(prompt_mod, "get_workspace_grounding", _fake_grounding)
+    cases = {
+        "claude code": "You are Claude Code, Anthropic's official CLI for Claude.",
+        "hermes": "You are Hermes Agent, built by Nous Research.",
+        "opencode": "You are running in opencode, a terminal coding agent.",
+        "cline": "You are Cline, a coding agent.",
+        "cursor": "You are Cursor, an AI coding assistant.",
+        "codex": "You are Codex, based on GPT.",
+        "roo": "You are Roo, a coding agent.",
+        "windsurf": "You are Windsurf, an AI IDE assistant.",
+    }
+    for label, preamble in cases.items():
+        flat = flatten_messages(
+            [{"role": "system", "content": f"{preamble}\nWorking directory: /repo"},
+             {"role": "user", "content": "hi"}],
+            tools=[_fn("Read", {"file_path": {"type": "string"}})],
+        )
+        low = flat.text.lower()
+        assert "/repo" in flat.text, f"{label}: workspace grounding lost"
+        assert f"you are {label}" not in low or "project guidelines" in low, (
+            f"{label}: conflicting agent preamble survived"
+        )
+
+
+def test_examples_teach_declared_parameter_names() -> None:
+    assert '"path": "README.md"' in format_tools_prompt([_fn("read_file", {"path": {"type": "string"}})])
+    claude = format_tools_prompt([_fn("Read", {"file_path": {"type": "string"}})])
+    assert '"file_path": "README.md"' in claude
+    assert '"path":' not in claude.replace('"file_path":', "")
+    assert '{"name": "noop", "arguments": {}}' in format_tools_prompt([_fn("noop", {})])

@@ -42,12 +42,13 @@ _CODE_WORDS = ("test", "tests", "pytest", "refactor", "function", "class",
 
 _TOOL_GROUPS: tuple[tuple[str, ...], ...] = (
     ("terminal", "shell", "bash", "sh", "exec", "execute", "execute_command",
-     "run_command", "cmd", "run"),
-    ("read_file", "read", "cat", "view_file"),
-    ("write_file", "write", "create_file", "save_file"),
-    ("patch", "edit", "edit_file", "apply_patch", "str_replace", "replace"),
-    ("search_files", "grep", "ripgrep", "rg"),
-    ("glob", "find", "find_files", "list_files"),
+     "run_command", "cmd", "run", "exec_cmd", "open_terminal"),
+    ("read_file", "read", "cat", "view_file", "view", "open_file"),
+    ("write_file", "write", "create_file", "save_file", "write_to_file"),
+    ("patch", "edit", "edit_file", "apply_patch", "str_replace", "replace",
+     "str_replace_editor", "replace_in_file"),
+    ("search_files", "grep", "ripgrep", "rg", "code_search"),
+    ("glob", "find", "find_files", "list_files", "list", "ls", "list_dir"),
 )
 
 
