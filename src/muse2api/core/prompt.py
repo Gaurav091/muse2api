@@ -176,7 +176,11 @@ def flatten_messages(
 
     tool_section = format_tools_prompt(tools) if tools else ""
     tool_reminder = format_tool_reminder(tools) if tools else ""
-    grounding_section = "" if tools else get_workspace_grounding(messages)
+    # Grounding runs in tool mode too (restored from 4ad51de): suppressing it
+    # for tool requests left the model with no repo paths, so `@file#L92`
+    # references became bare-filename reads ("File does not exist") and the
+    # task stalled. tool_mode gives the compact rendering for that case.
+    grounding_section = get_workspace_grounding(messages, tool_mode=bool(tools))
 
     if _is_verbatim_single_turn(turns, tool_section, grounding_section):
         return FlatPrompt(text=turns[0][1], images=images)

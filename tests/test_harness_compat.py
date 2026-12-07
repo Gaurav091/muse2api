@@ -145,3 +145,27 @@ def test_followup_skips_plain_text_assistant_turns():
         {"role": "user", "content": "again"},
     ])
     assert followup_text(first, second) == "again"
+
+
+def test_grounding_runs_in_tool_mode(monkeypatch):
+    """Grounding must be fetched for tool requests too (restored from 4ad51de).
+
+    With grounding suppressed for tool requests the model had no repo paths,
+    so `@dir/file.py#L92` references became bare-filename reads ("File does
+    not exist") and the task stopped in between.
+    """
+    import muse2api.core.prompt as prompt_mod
+
+    seen: dict[str, bool] = {}
+
+    def _fake_grounding(_messages, *, tool_mode: bool = False) -> str:
+        seen["tool_mode"] = tool_mode
+        return "MATCH options_trading/x.py (workspace)"
+
+    monkeypatch.setattr(prompt_mod, "get_workspace_grounding", _fake_grounding)
+    tools = [{"type": "function", "function": {
+        "name": "Read", "parameters": {"type": "object", "properties": {"file_path": {"type": "string"}}},
+    }}]
+    flat = flatten_messages([{"role": "user", "content": "Fix @options_trading/x.py#L92"}], tools=tools)
+    assert seen.get("tool_mode") is True
+    assert "MATCH options_trading/x.py" in flat.text
