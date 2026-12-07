@@ -280,7 +280,7 @@ STATE_DRAIN = f"""(() => {{
     let last_compute = 0;
     const compute = () => {{
       const now = (typeof Date !== 'undefined') ? Date.now() : 0;
-      if (now && now - last_compute < 20) return;
+      if (now && now - last_compute < 12) return;
       last_compute = now;
       let scrollers = window.__muse_scrollers;
       if (!scrollers) {{

@@ -10,9 +10,11 @@ from ...errors import Muse2APIError
 from .cdp import CDPSession
 
 # The poll is now a cheap queue drain (the page's MutationObserver does the DOM
-# work), so the interval dropped from 150ms to 40ms — time-to-first-token
-# overhead is bounded by this interval plus one trivial evaluate.
-POLL_INTERVAL = 0.04
+# work), so the interval dropped from 150ms to 40ms and then 25ms —
+# time-to-first-token overhead is bounded by this interval plus one trivial
+# evaluate; the in-page observer batches mutations at 12ms, so a 25ms drain
+# catches every snapshot without ever double-reading one.
+POLL_INTERVAL = 0.025
 # The stop-button ("generating") flag is a reliable end-of-reply signal, so two
 # stable polls after it clears is enough — it used to require four, adding
 # ~0.6s+ of pure tail latency to every request.

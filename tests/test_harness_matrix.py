@@ -312,3 +312,43 @@ def test_state_drain_is_the_fast_path_with_a_reconciliation_net():
     assert "window.__muse_queue" in dom.STATE_DRAIN    # queue drain
     st = _StreamState(base_count=0, base_text="", started=0.0)
     assert st.polls == 0                               # reconcile counter exists
+
+
+def test_net_capture_is_off_by_default_and_logs_xhr(monkeypatch):
+    """The HTTP-driver spike capture never alters the request path."""
+    import logging
+
+    from muse2api.drivers.browser import _net_capture
+
+    monkeypatch.delenv("MUSE2API_NET_CAPTURE", raising=False)
+    assert _net_capture.capture_enabled() is False
+    assert _net_capture._interesting("https://muse.ai/app.js?v=1") is False
+    assert _net_capture._interesting("https://example.com/api/chat") is True
+
+    captured: list[str] = []
+
+    class _Rec(logging.Handler):
+        def emit(self, record):
+            captured.append(record.getMessage())
+
+    rec = _Rec()
+    _net_capture.log.addHandler(rec)
+    try:
+        monkeypatch.setenv("MUSE2API_NET_CAPTURE", "1")
+        _net_capture._on_request({
+            "params": {"type": "Fetch", "request": {
+                "method": "POST", "url": "https://muse.ai/api/chat/send",
+                "postData": '{"prompt":"hi"}',
+            }},
+        })
+        _net_capture._on_request({
+            "params": {"type": "Script", "request": {
+                "method": "GET", "url": "https://muse.ai/static/app.js",
+            }},
+        })
+    finally:
+        _net_capture.log.removeHandler(rec)
+
+    assert len(captured) == 1
+    assert "POST https://muse.ai/api/chat/send" in captured[0]
+    assert 'body={"prompt":"hi"}' in captured[0]

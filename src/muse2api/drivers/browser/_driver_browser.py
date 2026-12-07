@@ -17,6 +17,7 @@ from ..base import ChatRequest
 from ._driver_types import (
     Tab,
 )
+from ._net_capture import enable_on as _net_capture_enable
 from .cdp import CDPSession
 
 log = logging.getLogger(__name__)
@@ -78,6 +79,7 @@ async def _open_tab(drv: Any, account: Account) -> Tab:
     )
     for domain in ("Page", "Runtime", "Network"):
         await session.send(f"{domain}.enable")
+    await _net_capture_enable(session)
     await session.send("Emulation.setFocusEmulationEnabled", {"enabled": True})
     await session.send("Page.setWebLifecycleState", {"state": "active"})
     await drv._set_cookies(session, account)
