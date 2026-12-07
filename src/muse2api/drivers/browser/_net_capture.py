@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
+from pathlib import Path
 from typing import Any
 
 log = logging.getLogger("muse2api.net_capture")
@@ -23,8 +24,30 @@ log.setLevel(logging.INFO)
 _SKIP_SUFFIXES = (".js", ".css", ".png", ".jpg", ".jpeg", ".svg", ".woff", ".woff2", ".ico")
 
 
+_ENV_ANCHOR = Path(__file__).resolve().parents[4] / ".env"
+_env_cache: bool | None = None
+
+
+def _env_file_flag() -> bool:
+    """Fallback read of the repo .env — pydantic loads it into Settings, which
+    never lands in os.environ, so an os.environ-only check misses it."""
+    global _env_cache
+    if _env_cache is not None:
+        return _env_cache
+    flag = False
+    try:
+        for line in _ENV_ANCHOR.read_text(encoding="utf-8").splitlines():
+            if line.strip() == "MUSE2API_NET_CAPTURE=1":
+                flag = True
+                break
+    except OSError:
+        flag = False
+    _env_cache = flag
+    return flag
+
+
 def capture_enabled() -> bool:
-    return os.environ.get("MUSE2API_NET_CAPTURE", "") == "1"
+    return os.environ.get("MUSE2API_NET_CAPTURE", "") == "1" or _env_file_flag()
 
 
 def _interesting(url: str) -> bool:

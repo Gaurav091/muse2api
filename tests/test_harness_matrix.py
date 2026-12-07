@@ -15,6 +15,7 @@ user reported through Claude Code.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import cast
 
 import muse2api.core.prompt as prompt_mod
@@ -321,6 +322,8 @@ def test_net_capture_is_off_by_default_and_logs_xhr(monkeypatch):
     from muse2api.drivers.browser import _net_capture
 
     monkeypatch.delenv("MUSE2API_NET_CAPTURE", raising=False)
+    monkeypatch.setattr(_net_capture, "_ENV_ANCHOR", Path("/nonexistent/.env"))
+    monkeypatch.setattr(_net_capture, "_env_cache", None)
     assert _net_capture.capture_enabled() is False
     assert _net_capture._interesting("https://muse.ai/app.js?v=1") is False
     assert _net_capture._interesting("https://example.com/api/chat") is True
@@ -352,3 +355,19 @@ def test_net_capture_is_off_by_default_and_logs_xhr(monkeypatch):
     assert len(captured) == 1
     assert "POST https://muse.ai/api/chat/send" in captured[0]
     assert 'body={"prompt":"hi"}' in captured[0]
+
+
+def test_net_capture_reads_the_dot_env_fallback(tmp_path, monkeypatch):
+    """pydantic loads .env into Settings, so os.environ alone misses the flag."""
+    from muse2api.drivers.browser import _net_capture
+
+    monkeypatch.delenv("MUSE2API_NET_CAPTURE", raising=False)
+    env = tmp_path / ".env"
+    env.write_text("MUSE2API_WARM_THREADS=2\nMUSE2API_NET_CAPTURE=1\n", encoding="utf-8")
+    monkeypatch.setattr(_net_capture, "_ENV_ANCHOR", env)
+    monkeypatch.setattr(_net_capture, "_env_cache", None)
+
+    assert _net_capture.capture_enabled() is True
+    env.write_text("MUSE2API_WARM_THREADS=2\n", encoding="utf-8")
+    monkeypatch.setattr(_net_capture, "_env_cache", None)
+    assert _net_capture.capture_enabled() is False
