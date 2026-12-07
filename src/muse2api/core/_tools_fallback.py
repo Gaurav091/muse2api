@@ -47,6 +47,10 @@ def _git_request_kind(low: str) -> str | None:
         ("current", "currecnt", "evaluate", "review", "check", "look", "git", "repo", "local"),
     ):
         return "uncommitted"
+    if _mentions(low, ("codebase", "entire codebase", "repo", "repository")) and _mentions(
+        low, ("access", "reach", "mounted", "see", "edits", "edit")
+    ):
+        return "status"
     wants_status = _mentions(low, ("status", _GIT_STATUS))
     wants_log = _mentions(low, ("commit", "git log", "log"))
     if wants_status and wants_log:
@@ -177,7 +181,14 @@ def _terminal_command(user_query: str) -> str | None:
 
 def _refusal_file_path(text: str, user_query: str) -> str | None:
     """A repo file path mentioned in the user query or refusal."""
-    m_path = _FILE_PATH_RE.search(user_query) or _FILE_PATH_RE.search(text)
+    m_abs = re.search(
+        r"(/(?:Volumes|Users)/[^\n:\"<>]+?\.[a-zA-Z0-9]+)(?::\d+|#L\d+)?",
+        user_query,
+    )
+    if m_abs:
+        return m_abs.group(1).strip()
+    m_at = re.search(r"@([\w\-\./]+\.[a-zA-Z0-9]+)", user_query)
+    m_path = m_at or _FILE_PATH_RE.search(user_query) or _FILE_PATH_RE.search(text)
     if not m_path:
         return None
     path = m_path.group(1).strip()
@@ -194,53 +205,46 @@ def _read_line_limit(user_query: str) -> int | None:
     m = re.search(r"\b(?:first|top|lines?)\s+(\d+)\s*(?:lines?)?\b", user_query, re.IGNORECASE)
     return int(m.group(1)) if m else None
 
-def _terminal_fallback(user_query: str,
-                       available_tools: list[str]) -> list[dict[str, Any]] | None:
+def _terminal_fallback(
+    user_query: str, available_tools: list[str], tool_schemas: dict[str, set[str]] | None = None,
+) -> list[dict[str, Any]] | None:
     """Synthesize a terminal/shell tool call when the user asked to run a command."""
     terminal_tool = _pick_tool(available_tools, "terminal")
-    if not terminal_tool:
+    cmd = _terminal_command(user_query) if terminal_tool else None
+    if not terminal_tool or not cmd:
         return None
-    cmd = _terminal_command(user_query)
-    if not cmd:
-        return None
-    c = _build_call_entry(terminal_tool, {"command": cmd}, available_tools)
+    c = _build_call_entry(terminal_tool, {"command": cmd}, available_tools, tool_schemas)
     return [c] if c else None
 
-def _read_file_fallback(text: str, user_query: str,
-                        available_tools: list[str]) -> list[dict[str, Any]] | None:
+def _read_file_fallback(
+    text: str, user_query: str, available_tools: list[str],
+    tool_schemas: dict[str, set[str]] | None = None,
+) -> list[dict[str, Any]] | None:
     """Synthesize a read/read_file tool call for a repo path mentioned in the reply."""
     read_tool = _pick_tool(available_tools, "read_file")
-    if not read_tool:
-        return None
-    path = _refusal_file_path(text, user_query)
-    if not path:
+    path = _refusal_file_path(text, user_query) if read_tool else None
+    if not read_tool or not path:
         return None
     args: dict[str, Any] = {"path": path}
-    limit = _read_line_limit(user_query)
-    if limit is not None:
+    if (limit := _read_line_limit(user_query)) is not None:
         args["limit"] = limit
-    c = _build_call_entry(read_tool, args, available_tools)
+    c = _build_call_entry(read_tool, args, available_tools, tool_schemas)
     return [c] if c else None
 
 def _fallback_tool_from_refusal(
-    text: str,
-    user_query: str,
-    available_tools: list[str] | None,
+    text: str, user_query: str, available_tools: list[str] | None,
+    tool_schemas: dict[str, set[str]] | None = None,
 ) -> list[dict[str, Any]] | None:
     """When Muse outputs a web-chat refusal instead of calling a tool, synthesize calls."""
-    if not available_tools or not text:
+    if not available_tools or not text or not is_refusal(text):
         return None
-    if not is_refusal(text):
-        return None
-
-    term_calls = _terminal_fallback(user_query, available_tools) or []
-    wants_explicit_read = bool(
+    term_calls = _terminal_fallback(user_query, available_tools, tool_schemas) or []
+    wants_read = bool(
         _FILE_PATH_RE.search(user_query)
         and _mentions(user_query.lower(), ("read", "line", "lines", "inspect", "show", "head"))
     )
-    if not term_calls or wants_explicit_read:
-        read_calls = _read_file_fallback(text, user_query, available_tools) or []
-    else:
-        read_calls = []
-    combined = read_calls + term_calls
-    return combined or None
+    read_calls = (
+        _read_file_fallback(text, user_query, available_tools, tool_schemas) or []
+        if not term_calls or wants_read else []
+    )
+    return (read_calls + term_calls) or None

@@ -127,14 +127,17 @@ def needs_tool_nudge(
             f"({action_list}) is needed, or answer the user's question directly."
         )
     if is_refusal(stripped):
-        context_note = (
-            "The user's local Mac runner already returned Client Execution Output above. "
-            if tool_outputs
-            else ""
-        )
+        if tool_outputs:
+            return (
+                "The user's local Mac runner already executed the tool and returned "
+                "Client Execution Output above. Do NOT claim /Volumes or the repo is "
+                "inaccessible. Answer the user's request directly using the Client "
+                "Execution Output above, or emit a `<tool_call>` JSON block using "
+                f"({action_list}) if another step is needed."
+            )
         return (
             "The client API harness has the repository mounted and executes `<tool_call>` "
-            f"requests directly. {context_note}"
+            "requests directly. "
             f"Output the next `<tool_call>` JSON block using ({action_list}), for example:\n"
             f"{_XML_OPEN}\n"
             f'{{"name": "{example_tool}", "arguments": {example_args}}}\n'

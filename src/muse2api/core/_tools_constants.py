@@ -108,6 +108,12 @@ _REFUSAL_SIGNALS = (
     "not outputting an action block",
     "don't have a client-executed",
     "ran into a problem while responding",
+    "not my tool interface",
+    "i won't use that",
+    "/volumes not mounted",
+    "not a git repository here",
+    "failed in this vm",
+    "in this vm",
 )
 
 
@@ -121,7 +127,10 @@ _FENCE = "```"
 
 
 _FILE_PATH_RE = re.compile(
-    r"((?:options_trading|tests|scripts|docs|src|data)/[\w\-\./]+\.[a-zA-Z0-9]+|pyproject\.toml|README\.md)",
+    r"(?<![~/\w])("
+    r"[\w\-\.]+(?:/[\w\-\.]+)+\.(?:py|ts|tsx|js|jsx|json|toml|md|sh|yaml|yml|go|rs)"
+    r"|pyproject\.toml|README\.md|AGENTS\.md|CLAUDE\.md|package\.json|Cargo\.toml|go\.mod"
+    r")",
 )
 
 

@@ -17,7 +17,7 @@ from ._tools_parser import (
     _json_code_blocks,
     _xml_blocks,
 )
-from ._tools_prompt import format_tool_reminder, format_tools_prompt
+from ._tools_prompt import format_tool_reminder, format_tools_prompt, tool_param_map
 from ._tools_sanitize import sanitize_response_text, synthesize_tool_response
 
 __all__ = [
@@ -44,11 +44,14 @@ __all__ = [
     "needs_tool_nudge",
     "sanitize_response_text",
     "synthesize_tool_response",
+    "tool_param_map",
 ]
 
 
 def _bare_json_calls(
-    text: str, available_tools: list[str] | None,
+    text: str,
+    available_tools: list[str] | None,
+    tool_schemas: dict[str, set[str]] | None = None,
 ) -> list[dict[str, Any]] | None:
     """Tool calls from a top-level JSON object or array, or None when not one."""
     stripped = text.strip()
@@ -58,11 +61,13 @@ def _bare_json_calls(
     payload = _safe_json_loads(stripped)
     if payload is None:
         return None
-    calls = _calls_from_payload(payload, available_tools)
+    calls = _calls_from_payload(payload, available_tools, tool_schemas=tool_schemas)
     return calls or None
 
 def _embedded_json_calls(
-    text: str, available_tools: list[str] | None,
+    text: str,
+    available_tools: list[str] | None,
+    tool_schemas: dict[str, set[str]] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None] | None:
     """Extract JSON action objects/arrays rendered without ``` fences (e.g. DOM innerText)."""
     decoder = json.JSONDecoder()
@@ -84,7 +89,7 @@ def _embedded_json_calls(
             kept.append(text[pos:idx + 1])
             pos = idx + 1
             continue
-        found = _calls_from_payload(payload, available_tools)
+        found = _calls_from_payload(payload, available_tools, tool_schemas=tool_schemas)
         if not found:
             kept.append(text[pos:end_idx])
             pos = end_idx
@@ -117,25 +122,28 @@ def extract_tool_calls(
     text: str,
     available_tools: list[str] | None = None,
     user_query: str = "",
+    tool_schemas: dict[str, set[str]] | None = None,
 ) -> tuple[list[dict[str, Any]] | None, str | None]:
     """Parse tool calls from model output, with optional fallback synthesis on refusal."""
     if not text:
         return None, text
 
-    found = _extract_from_blocks(text, available_tools)
+    found = _extract_from_blocks(text, available_tools, tool_schemas=tool_schemas)
     if found is not None:
         return found
 
-    calls = _bare_json_calls(text, available_tools)
+    calls = _bare_json_calls(text, available_tools, tool_schemas=tool_schemas)
     if calls:
         return calls, None
 
-    embedded = _embedded_json_calls(text, available_tools)
+    embedded = _embedded_json_calls(text, available_tools, tool_schemas=tool_schemas)
     if embedded is not None:
         return embedded
 
     if user_query and available_tools:
-        fallback = _fallback_tool_from_refusal(text, user_query, available_tools)
+        fallback = _fallback_tool_from_refusal(
+            text, user_query, available_tools, tool_schemas=tool_schemas,
+        )
         if fallback:
             return fallback, None
 

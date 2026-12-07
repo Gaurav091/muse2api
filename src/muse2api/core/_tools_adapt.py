@@ -30,7 +30,14 @@ def _adapt_cmd_args(norm_name: str, adapted: dict[str, Any]) -> dict[str, Any]:
     return adapted
 
 def _adapt_path_args(norm_name: str, adapted: dict[str, Any]) -> dict[str, Any]:
-    """Normalize read/write/edit argument names to `path`."""
+    """Normalize read/write/edit path keys for Claude Code (`file_path`) vs OpenCode (`path`)."""
+    if norm_name in ("Read", "Edit", "Write"):
+        if "file_path" not in adapted:
+            for alt in ("path", "filePath", "filepath", "file"):
+                if isinstance(adapted.get(alt), str):
+                    adapted["file_path"] = adapted.pop(alt)
+                    break
+        return adapted
     low = norm_name.lower()
     if low not in ("read", "read_file", "write", "write_file", "edit", "edit_file", "patch") or "path" in adapted:
         return adapted
@@ -69,7 +76,9 @@ def _adapt_grep_args(adapted: dict[str, Any]) -> dict[str, Any]:
     return adapted
 
 def _adapt_string_args(norm_name: str, adapted: dict[str, Any]) -> dict[str, Any]:
-    """Normalize edit (camelCase) vs patch (snake_case) and search_files/grep parameters."""
+    """Normalize edit (camelCase for OpenCode, snake_case for Claude Code/patch) and grep."""
+    if norm_name == "Edit":
+        return _adapt_patch_args(adapted)
     low = norm_name.lower()
     if low in ("edit", "edit_file"):
         return _adapt_edit_args(adapted)
@@ -81,9 +90,55 @@ def _adapt_string_args(norm_name: str, adapted: dict[str, Any]) -> dict[str, Any
         return _adapt_grep_args(adapted)
     return adapted
 
-def _adapt_tool_args(norm_name: str, args: dict[str, Any]) -> dict[str, Any]:
-    """Normalize common cross-harness argument names (e.g. file_path -> path, cmd -> command)."""
+_PATH_ALIASES = ("file_path", "filePath", "path", "filepath", "file")
+_CMD_ALIASES = ("command", "cmd", "script", "code")
+
+
+def _rename_first_alias(adapted: dict[str, Any], target: str, aliases: tuple[str, ...]) -> None:
+    """If ``target`` is missing, rename the first present string alias to ``target``."""
+    if target in adapted:
+        return
+    for alt in aliases:
+        if alt != target and isinstance(adapted.get(alt), str):
+            adapted[target] = adapted.pop(alt)
+            return
+
+
+def _rename_schema_group(
+    adapted: dict[str, Any], schema_keys: set[str], aliases: tuple[str, ...],
+) -> None:
+    """Rename any present alias in ``aliases`` to whichever key ``schema_keys`` declares."""
+    for target in aliases:
+        if target in schema_keys:
+            _rename_first_alias(adapted, target, aliases)
+            return
+
+
+def _adapt_from_schema(adapted: dict[str, Any], schema_keys: set[str]) -> dict[str, Any]:
+    """Normalize tool arguments using the harness's declared JSON-schema property keys."""
+    _rename_schema_group(adapted, schema_keys, _PATH_ALIASES)
+    _rename_schema_group(adapted, schema_keys, _CMD_ALIASES)
+    _rename_schema_group(adapted, schema_keys, ("pattern", "query", "regex", "search"))
+    if any(k in schema_keys for k in ("old_string", "new_string", "replace_all")):
+        _adapt_patch_args(adapted)
+    elif any(k in schema_keys for k in ("oldString", "newString", "replaceAll")):
+        _adapt_edit_args(adapted)
+    if "file_glob" in schema_keys:
+        _adapt_search_files_args(adapted)
+    elif "include" in schema_keys:
+        _adapt_grep_args(adapted)
+    return adapted
+
+
+def _adapt_tool_args(
+    norm_name: str,
+    args: dict[str, Any],
+    schema_keys: set[str] | None = None,
+) -> dict[str, Any]:
+    """Normalize argument names using declared tool schema keys, or name-based defaults."""
     adapted = dict(args)
+    if schema_keys:
+        return _adapt_from_schema(adapted, schema_keys)
     adapted = _adapt_cmd_args(norm_name, adapted)
     adapted = _adapt_path_args(norm_name, adapted)
     adapted = _adapt_string_args(norm_name, adapted)

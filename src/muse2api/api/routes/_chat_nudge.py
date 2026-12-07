@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from typing import Any, cast
 
 from ...core.models import resolve_model
@@ -13,6 +14,7 @@ from ...core.tools import (
     extract_tool_calls,
     is_refusal,
     needs_tool_nudge,
+    tool_param_map,
 )
 from ...drivers.base import ChatRequest
 from ...services.container import Services
@@ -32,17 +34,20 @@ def _message_has_tool_run(m: Any) -> bool:
 def _user_text_from_message(m: Any) -> str | None:
     """Plain text of a user message, or None when it carries none."""
     content = getattr(m, "content", None)
+    text: str | None = None
     if isinstance(content, str):
-        return content
-    if isinstance(content, list):
+        text = content
+    elif isinstance(content, list):
         parts: list[str] = []
         for p in cast(list[Any], content):
             if isinstance(p, dict):
-                text = cast(dict[str, Any], p).get("text")
-                if text is not None:
-                    parts.append(str(text))
-        return " ".join(parts)
-    return None
+                val = cast(dict[str, Any], p).get("text")
+                if val is not None:
+                    parts.append(str(val))
+        text = " ".join(parts)
+    if text is not None and "<system-reminder>" in text:
+        text = re.sub(r"<system-reminder>[\s\S]*?</system-reminder>\s*", "", text).strip()
+    return text
 
 
 def _last_user_query_from_body(body: ChatCompletionRequest) -> str:
@@ -75,7 +80,6 @@ async def _run_nudge_once(
         {"role": "user", "content": nudge},
     ]
     nudged_flat = flatten_messages(nudged_msgs, tools=body.tools)
-    turns = message_turns(raw_msgs) + [("assistant", prior_reply), ("user", nudge)]
     req = ChatRequest(
         prompt=nudged_flat.text or nudge,
         model=spec.id,
@@ -83,7 +87,7 @@ async def _run_nudge_once(
         timeout=svc.settings.chat_timeout,
         first_token_timeout=svc.settings.first_token_timeout,
         conversation_hint=request_hint,
-        turns=turns,
+        turns=message_turns(raw_msgs),
         cancel=cancel or asyncio.Event(),
     )
     return "".join([d async for d in svc.gateway.chat_stream(req)])
@@ -110,7 +114,11 @@ def _parse_tool_args(fn: dict[str, Any]) -> tuple[str, str]:
     except (TypeError, ValueError):
         args = {}
     target = str(
-        args.get("filePath") or args.get("path") or args.get("command") or "",
+        args.get("file_path")
+        or args.get("filePath")
+        or args.get("path")
+        or args.get("command")
+        or "",
     ).strip()
     return name, target
 
@@ -136,15 +144,7 @@ def _is_duplicate_fallback(
     if not seen:
         return False
     for tc in calls:
-        fn = tc.get("function") or {}
-        name = str(fn.get("name", "")).lower()
-        try:
-            args = json.loads(fn.get("arguments") or "{}")
-        except (TypeError, ValueError):
-            args = {}
-        target = str(
-            args.get("filePath") or args.get("path") or args.get("command") or "",
-        ).strip()
+        name, target = _parse_tool_args(tc.get("function") or {})
         if (name, target) not in seen:
             return False
     return True
@@ -155,13 +155,16 @@ def _fallback_from_candidates(
     tool_names: list[str],
     effective_q: str,
     raw_msgs: list[dict[str, Any]] | None = None,
+    tool_schemas: dict[str, set[str]] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None, str] | None:
     """Try synthesizing non-duplicate fallback tool calls from candidate responses."""
     if not effective_q:
         return None
     seen = _already_called_keys(raw_msgs or [])
     for candidate in candidates:
-        calls, rem = extract_tool_calls(candidate, tool_names, user_query=effective_q)
+        calls, rem = extract_tool_calls(
+            candidate, tool_names, user_query=effective_q, tool_schemas=tool_schemas,
+        )
         if calls and not _is_duplicate_fallback(calls, seen):
             return calls, rem, candidate
     return None
@@ -178,6 +181,7 @@ async def _try_tool_nudge(
     """If Muse promised a tool call, refused, or faked an edit in prose, nudge in-thread."""
     raw_msgs = [m.model_dump() for m in body.messages]
     tool_names = _available_tool_names(body)
+    schemas = tool_param_map(body.tools)
     nudge = needs_tool_nudge(produced, raw_msgs, tool_names)
     if not nudge:
         return None, None, produced
@@ -185,21 +189,31 @@ async def _try_tool_nudge(
     log.info("tool_nudge triggered (produced len=%d)", len(produced))
     nudged_text = await _run_nudge_once(svc, body, request_hint, raw_msgs, produced, nudge, cancel)
 
-    calls, remaining = extract_tool_calls(nudged_text, tool_names, user_query=user_q)
+    calls, remaining = extract_tool_calls(
+        nudged_text, tool_names, user_query=user_q, tool_schemas=schemas,
+    )
     if calls:
         return calls, remaining, nudged_text
 
-    if retry_nudge := needs_tool_nudge(nudged_text, raw_msgs, tool_names):
-        log.info("tool_nudge retry after incomplete turn (len=%d)", len(nudged_text))
-        nudged_text = await _run_nudge_once(
-            svc, body, request_hint, raw_msgs, nudged_text, retry_nudge, cancel,
-        )
-        calls, remaining = extract_tool_calls(nudged_text, tool_names, user_query=user_q)
-        if calls:
-            return calls, remaining, nudged_text
+    seen = _already_called_keys(raw_msgs)
+    if seen and nudged_text.strip() and not is_refusal(nudged_text):
+        return None, None, nudged_text
+
+    if not (seen and is_refusal(nudged_text)):
+        if retry_nudge := needs_tool_nudge(nudged_text, raw_msgs, tool_names):
+            log.info("tool_nudge retry after incomplete turn (len=%d)", len(nudged_text))
+            nudged_text = await _run_nudge_once(
+                svc, body, request_hint, raw_msgs, nudged_text, retry_nudge, cancel,
+            )
+            calls, remaining = extract_tool_calls(
+                nudged_text, tool_names, user_query=user_q, tool_schemas=schemas,
+            )
+            if calls:
+                return calls, remaining, nudged_text
 
     fb = _fallback_from_candidates(
-        (nudged_text, produced), tool_names, user_q or _latest_user_text(body), raw_msgs,
+        (nudged_text, produced), tool_names, user_q or _latest_user_text(body),
+        raw_msgs, tool_schemas=schemas,
     )
     if fb is not None:
         return fb

@@ -22,7 +22,10 @@ from ._tools_constants import (
 
 
 def _build_call_entry(
-    name: str, args: Any, available_tools: list[str] | None,
+    name: str,
+    args: Any,
+    available_tools: list[str] | None,
+    tool_schemas: dict[str, set[str]] | None = None,
 ) -> dict[str, Any] | None:
     """Build an OpenAI-style tool-call entry, or None when the tool is unknown."""
     norm_name = _normalize_tool_name(name, available_tools)
@@ -30,7 +33,8 @@ def _build_call_entry(
         return None
 
     if isinstance(args, dict):
-        adapted = _adapt_tool_args(norm_name, cast(_DICT_STR_ANY, args))
+        schema_keys = (tool_schemas or {}).get(norm_name)
+        adapted = _adapt_tool_args(norm_name, cast(_DICT_STR_ANY, args), schema_keys=schema_keys)
         args_str = json.dumps(adapted, ensure_ascii=False)
     elif isinstance(args, str):
         args_str = args
@@ -99,11 +103,15 @@ def _tool_entries(data: Any) -> list[dict[str, Any]]:
     ]
 
 def _calls_from_payload(
-    data: Any, available_tools: list[str] | None,
+    data: Any,
+    available_tools: list[str] | None,
+    tool_schemas: dict[str, set[str]] | None = None,
 ) -> list[dict[str, Any]]:
     calls: list[dict[str, Any]] = []
     for tc in _tool_entries(data):
-        c = _build_call_entry(tc.get("name", ""), tc.get("arguments", {}), available_tools)
+        c = _build_call_entry(
+            tc.get("name", ""), tc.get("arguments", {}), available_tools, tool_schemas=tool_schemas,
+        )
         if c:
             calls.append(c)
     return calls
@@ -169,6 +177,7 @@ def _extract_blocks(
     content_at: Callable[[str, int, int], str],
     text: str,
     available_tools: list[str] | None,
+    tool_schemas: dict[str, set[str]] | None = None,
 ) -> tuple[list[dict[str, Any]], str] | None:
     """Parse every located block; return (calls, remaining) or None."""
     spans = locate(text)
@@ -180,7 +189,7 @@ def _extract_blocks(
     for start, end in spans:
         payload = _safe_json_loads(content_at(text, start, end))
         if payload is not None:
-            calls.extend(_calls_from_payload(payload, available_tools))
+            calls.extend(_calls_from_payload(payload, available_tools, tool_schemas=tool_schemas))
         remaining_parts.append(text[prev:start])
         prev = end
     remaining_parts.append(text[prev:])
@@ -189,14 +198,18 @@ def _extract_blocks(
     return calls, "".join(remaining_parts).strip()
 
 def _extract_from_blocks(
-    text: str, available_tools: list[str] | None,
+    text: str,
+    available_tools: list[str] | None,
+    tool_schemas: dict[str, set[str]] | None = None,
 ) -> tuple[list[dict[str, Any]] | None, str | None] | None:
     """Parse XML <tool_call> and markdown JSON blocks; return (calls, remaining) or None."""
     for locate, content_at in (
         (_xml_blocks, _xml_content),
         (_json_code_blocks, _fence_content),
     ):
-        found = _extract_blocks(locate, content_at, text, available_tools)
+        found = _extract_blocks(
+            locate, content_at, text, available_tools, tool_schemas=tool_schemas,
+        )
         if found is not None:
             calls, remaining = found
             return calls, remaining or None

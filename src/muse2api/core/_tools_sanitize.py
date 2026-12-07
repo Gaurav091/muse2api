@@ -140,10 +140,12 @@ def _has_only_inspection_calls(tool_calls: list[str]) -> bool:
 def synthesize_tool_response(messages: list[dict[str, Any]]) -> str:
     """Synthesize an answer when the model refused despite having tool execution results."""
     tool_outputs, tool_calls = _collect_tool_history(messages)
-    if not tool_outputs or _has_only_inspection_calls(tool_calls):
+    if not tool_outputs:
         return ""
 
     latest_output = "\n\n".join(tool_outputs)
+    if _has_only_inspection_calls(tool_calls) and len(latest_output) > 8000:
+        return ""
     tool_calls_str = " ".join(tool_calls).lower()
 
     report = _quality_report(tool_calls_str, latest_output)

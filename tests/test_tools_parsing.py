@@ -178,3 +178,28 @@ def test_uncommitted_changes_command():
     cmd = _terminal_command_for_test("evaluate the uncommitted changes in muse2api")
     assert cmd is not None
     assert "git status -s && git diff --stat" in cmd
+
+
+def test_claude_code_capitalized_tool_arg_adaptation():
+    claude_tools = ["Bash", "Read", "Edit", "Write"]
+    calls, _ = extract_tool_calls(
+        '<tool_call>{"name": "edit", "arguments": {"path": "/repo/a.py", '
+        '"oldString": "x = 1", "newString": "x = 2"}}</tool_call>',
+        claude_tools,
+    )
+    assert calls is not None
+    assert calls[0]["function"]["name"] == "Edit"
+    args = json.loads(calls[0]["function"]["arguments"])
+    assert args["file_path"] == "/repo/a.py"
+    assert args["old_string"] == "x = 1"
+    assert args["new_string"] == "x = 2"
+
+
+def test_codebase_access_refusal_synthesizes_git_status():
+    cmd = _terminal_command_for_test(
+        "do you have the access to my entire codebase and can work if needed some edits?"
+    )
+    assert cmd is not None
+    assert "git status -s" in cmd
+
+

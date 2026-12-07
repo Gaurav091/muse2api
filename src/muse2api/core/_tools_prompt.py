@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, cast
 
 from ._tools_constants import (
@@ -113,6 +114,39 @@ def format_tool_reminder(tools: list[dict[str, Any]]) -> str:
     )
 
 
+_EXAMPLE_ARG_BY_PARAM = {
+    "command": "git status -s",
+    "cmd": "git status -s",
+    "path": "README.md",
+    "file_path": "README.md",
+    "filepath": "README.md",
+    "pattern": "README",
+    "query": "README",
+}
+
+
+def _example_args(example_tool: str, tools: list[dict[str, Any]]) -> str:
+    """Schema-driven example arguments for ``example_tool``.
+
+    The example MUST use the declared parameter names: a hardcoded
+    ``{"path": ...}`` taught the model an argument name Claude Code's
+    ``Read`` does not declare (``file_path``), so the emitted tool call
+    never executed and the task stalled mid-way. Falls back to ``{}`` when
+    the tool declares no parameters.
+    """
+    for tool in tools:
+        fn = cast(_DICT_STR_ANY, tool.get("function", tool))
+        if str(fn.get("name", "")) != example_tool:
+            continue
+        props = cast(_DICT_STR_ANY, fn.get("parameters", {}).get("properties", {}))
+        first = next(iter(props), None)
+        if first is None:
+            return "{}"
+        value = _EXAMPLE_ARG_BY_PARAM.get(first.lower(), "...")
+        return json.dumps({first: value}, ensure_ascii=False)
+    return "{}"
+
+
 def format_tools_prompt(tools: list[dict[str, Any]]) -> str:
     """Format OpenAI tool definitions into a collaborative client-runner workflow prompt."""
     if not tools:
@@ -123,11 +157,7 @@ def format_tools_prompt(tools: list[dict[str, Any]]) -> str:
     edit_tools = [t for c in ("patch", "write_file") if (t := _pick_tool(names, c))]
     edit_examples = " or ".join(f"`{t}`" for t in edit_tools) or _EDIT_WRITE_TOOL_PHRASE
     example_tool = _pick_tool(names, "terminal") or (action[0] if action else "shell")
-    example_args = (
-        '{"command": "git status -s"}'
-        if example_tool in ("terminal", "shell", "bash")
-        else '{"path": "README.md"}'
-    )
+    example_args = _example_args(example_tool, tools)
 
     lines = [
         "### Available Tools",
@@ -183,4 +213,19 @@ def format_tools_prompt(tools: list[dict[str, Any]]) -> str:
         "plain markdown with NO `<tool_call>` block.",
     ])
     return "\n".join(lines)
+
+
+def tool_param_map(tools: list[dict[str, Any]] | None) -> dict[str, set[str]]:
+    """Map each declared tool name to its JSON-schema parameter property keys."""
+    out: dict[str, set[str]] = {}
+    for t in tools or []:
+        fn = cast(_DICT_STR_ANY, t.get("function", t))
+        name = str(fn.get("name", "")).strip()
+        if not name:
+            continue
+        params = cast(_DICT_STR_ANY, fn.get("parameters", {}))
+        props = params.get("properties")
+        if isinstance(props, dict):
+            out[name] = set(cast(_DICT_STR_ANY, props))
+    return out
 

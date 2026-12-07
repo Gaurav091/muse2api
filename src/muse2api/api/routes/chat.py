@@ -21,6 +21,7 @@ from ...core.tools import (
     is_refusal,
     sanitize_response_text,
     synthesize_tool_response,
+    tool_param_map,
 )
 from ...drivers.base import ChatRequest, InputImage
 from ...errors import InvalidRequest
@@ -97,11 +98,14 @@ async def _non_streaming(stream: AsyncIterator[str], body: ChatCompletionRequest
     user_q = _last_user_query_from_body(body)
     if body.tools:
         tool_names = _available_tool_names(body)
-        tool_calls, remaining = extract_tool_calls(text, tool_names)
+        schemas = tool_param_map(body.tools)
+        tool_calls, remaining = extract_tool_calls(text, tool_names, tool_schemas=schemas)
         if not tool_calls and svc is not None:
             tool_calls, remaining, text = await _try_tool_nudge(svc, body, hint, text, user_q)
         elif not tool_calls and user_q:
-            tool_calls, remaining = extract_tool_calls(text, tool_names, user_query=user_q)
+            tool_calls, remaining = extract_tool_calls(
+                text, tool_names, user_query=user_q, tool_schemas=schemas,
+            )
         if tool_calls:
             return _tool_calls_payload(ids, sanitize_response_text(remaining or ""),
                                        tool_calls, flat.text)

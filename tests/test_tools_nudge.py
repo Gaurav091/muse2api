@@ -188,3 +188,37 @@ def test_synthesize_tool_response_skips_raw_read_only_outputs():
         {"role": "tool", "tool_call_id": "1", "content": "1: def foo():\n" + ("2:     pass\n" * 900)},
     ]
     assert synthesize_tool_response(msgs) == ""
+
+
+def test_claude_code_system_prompt_is_condensed():
+    big_preamble = "You are Claude Code, Anthropic's official CLI for Claude.\n" + ("noise\n" * 600)
+    sys_msg = big_preamble + "Primary working directory: /Volumes/Drive D/Indian Firm/Ai-indian-trading-firm\n"
+    flat = flatten_messages(
+        [
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": "check git status"},
+        ],
+        tools=[{"type": "function", "function": {"name": "Bash"}}],
+    )
+    assert "Anthropic's official CLI" not in flat.text
+    assert "Primary working directory: /Volumes/Drive D/Indian Firm/Ai-indian-trading-firm" in flat.text
+
+
+def test_nudge_with_existing_tool_outputs_asks_for_direct_answer():
+    from muse2api.core._tools_nudge import needs_tool_nudge
+
+    msgs = [
+        {"role": "user", "content": "check git status"},
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "1", "function": {"name": "Bash", "arguments": '{"command": "git status -s"}'}},
+        ]},
+        {"role": "tool", "tool_call_id": "1", "content": "M foo.py"},
+    ]
+    nudge = needs_tool_nudge(
+        "/Volumes doesn't exist here and isn't mounted in this VM.",
+        msgs,
+        ["Bash", "Read", "Edit"],
+    )
+    assert nudge is not None
+    assert "Answer the user's request directly using the Client Execution Output above" in nudge
+

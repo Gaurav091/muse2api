@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from .tools import is_refusal
 
 ROLE_LABELS = {
@@ -25,27 +27,72 @@ def _is_poisoned_assistant_reply(text: str) -> bool:
     )
 
 
+_HARNESS_SYSTEM_MARKERS = (
+    "running in opencode",
+    "you are hermes agent",
+    "you are claude code",
+    "anthropic's official cli",
+    "you are cline",
+    "you are cursor",
+    "you are codex",
+    "you are roo",
+    "you are windsurf",
+)
+
+
+def _is_harness_system_prompt(text: str) -> bool:
+    """True when ``text`` is an agent harness preamble rather than a short user instruction."""
+    low = text.lower()
+    if any(m in low for m in _HARNESS_SYSTEM_MARKERS):
+        return True
+    return len(text) > 1500 and "you are " in low and any(
+        w in low for w in ("agent", "cli", "assistant", "coding", "ide")
+    )
+
+
 def _condense_harness_system(text: str) -> str:
     """Keep concise cwd/project guidance while dropping conflicting agent preambles."""
-    low = text.lower()
-    if "running in opencode" not in low and "you are hermes agent" not in low:
+    if not _is_harness_system_prompt(text):
         return text
+    low = text.lower()
     if "you are hermes agent" in low:
         for line in text.splitlines():
             if line.strip().lower().startswith("current working directory:"):
                 return line.strip()
         return ""
-    for marker in ("<env>", "Working directory:", "# Instructions", "# AGENTS.md", "Project Rules"):
+    markers = (
+        "Primary working directory:",
+        "Current working directory:",
+        "Working directory:",
+        "Workspace:",
+        "<env>",
+        "# CLAUDE.md",
+        "# AGENTS.md",
+        "# Instructions",
+        "Project Rules",
+    )
+    for marker in markers:
         idx = text.find(marker)
         if idx >= 0:
             return text[idx:idx + 4000].strip()
     return ""
 
 
+def _strip_claude_reminders(text: str) -> str:
+    """Drop Claude Code <system-reminder> blocks that bloat prompts and trigger VM refusals."""
+    if "<system-reminder>" not in text:
+        return text
+    return re.sub(r"<system-reminder>[\s\S]*?</system-reminder>\s*", "", text).strip()
+
+
 def _render_single_block(role: str, text: str, tool_section: str) -> str | None:
     """Render one turn block; return None when the turn should be skipped."""
     if tool_section and role == "assistant" and _is_poisoned_assistant_reply(text):
         return None
+    if tool_section and role == "user":
+        text = _strip_claude_reminders(text)
+        if not text:
+            return None
     if tool_section and role in ("system", "developer"):
         condensed = _condense_harness_system(text)
         if not condensed:

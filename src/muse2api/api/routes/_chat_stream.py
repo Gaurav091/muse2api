@@ -16,6 +16,7 @@ from ...core.tools import (
     is_refusal,
     sanitize_response_text,
     synthesize_tool_response,
+    tool_param_map,
 )
 from ...errors import Muse2APIError
 from ...services.container import Services
@@ -85,7 +86,9 @@ async def _stream_tools(stream: AsyncIterator[str], ctx: _StreamCtx,
     user_q = _last_user_query_from_body(ctx.body)
     log.info("_stream_tools: produced len=%d, user_q=%r, text_preview=%r",
              len(produced), user_q, produced[:100])
-    tool_calls, remaining = extract_tool_calls(produced, _available_tool_names(ctx.body))
+    tool_calls, remaining = extract_tool_calls(
+        produced, _available_tool_names(ctx.body), tool_schemas=tool_param_map(ctx.body.tools),
+    )
     if not tool_calls:
         tool_calls, remaining, produced = await _try_tool_nudge(
             ctx.svc, ctx.body, ctx.conversation_hint, produced, user_q, ctx.cancel,

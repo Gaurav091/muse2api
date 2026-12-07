@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 from ._prompt_render import render_blocks
+from ._tools_constants import _XML_OPEN
 from .tools import (
     format_tool_reminder,
     format_tools_prompt,
@@ -115,22 +116,31 @@ def message_turns(messages: list[dict[str, Any]]) -> list[tuple[str, str]]:
     return turns
 
 
+def _carries_tool_call(role: str, text: str) -> bool:
+    """True for an assistant turn that rendered a tool-call/action block."""
+    return role == "assistant" and (_XML_OPEN in text or "```action" in text)
+
+
 def followup_text(previous: list[tuple[str, str]], incoming: list[tuple[str, str]]) -> str | None:
     """Text to send when ``incoming`` continues a conversation already on the page.
 
-    Returns only the new user text. ``None`` means the histories do not line up, so the
-    caller must open a fresh thread and send the full prompt instead.
+    Plain-text assistant turns are skipped (they are already on the page), but
+    turns that rendered a tool call are re-stated: without them the tool result
+    arrives as an orphan message and the model treats it as pasted content —
+    "the output you pasted is from it, not from a run here" — and the task
+    stalls mid-way. ``None`` means the histories do not line up, so the caller
+    must open a fresh thread and send the full prompt instead.
     """
     if not previous or len(incoming) <= len(previous):
         return None
     if incoming[: len(previous)] != list(previous):
         return None
     extra = list(incoming[len(previous) :])
-    while extra and extra[0][0] == "assistant":
-        extra = extra[1:]
     followup_parts: list[str] = []
     for role, text in extra:
-        if role not in ("user", "tool"):
+        if role == "assistant" and not _carries_tool_call(role, text):
+            continue
+        if role not in ("user", "tool") and not _carries_tool_call(role, text):
             return None
         followup_parts.append(text)
     return "\n\n".join(followup_parts) or None
