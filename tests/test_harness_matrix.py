@@ -211,3 +211,44 @@ def test_examples_teach_declared_parameter_names() -> None:
     assert '"file_path": "README.md"' in claude
     assert '"path":' not in claude.replace('"file_path":', "")
     assert '{"name": "noop", "arguments": {}}' in format_tools_prompt([_fn("noop", {})])
+
+
+def test_reply_text_handles_truncated_bubble_window():
+    """The DOM read returns only the tail bubbles; the reply slice must survive.
+
+    A thread with 30 prior bubbles reads back the last 6; a reply that adds
+    bubble 31 must still return the new text, not the wrong slice.
+    """
+    from muse2api.drivers.browser._driver_stream import _reply_text
+
+    st = {
+        "agentCount": 31,
+        "bubbleTexts": ["t25", "t26", "t27", "t28", "t29", "NEW REPLY"],
+        "lastText": "NEW REPLY",
+    }
+    assert _reply_text(st, 30) == "NEW REPLY"
+    # A multi-bubble reply (31 and 32 both new) joins the new ones only.
+    st2 = {
+        "agentCount": 32,
+        "bubbleTexts": ["t26", "t27", "t28", "t29", "NEW A", "NEW B"],
+    }
+    assert _reply_text(st2, 30) == "NEW A\n\nNEW B"
+    # Pre-restart shapes (no agentCount) keep the old full-list slicing.
+    st3 = {"agentCount": 0, "bubbleTexts": ["old", "new"], "lastText": "new"}
+    assert _reply_text(st3, 1) == "new"
+    # Nothing new -> fall back to lastText.
+    st4 = {"agentCount": 5, "bubbleTexts": ["a"] * 5, "lastText": ""}
+    assert _reply_text(st4, 5) == ""
+
+
+def test_chat_state_reads_a_bounded_tail_and_caches_scrollers():
+    """The poll-time DOM read must not walk the whole DOM on every poll."""
+    from muse2api.drivers.browser import dom
+    from muse2api.drivers.browser._driver_types import STABLE_POLLS_DONE
+
+    assert dom.BUBBLE_READ_LIMIT <= 8
+    assert f"bubbles.length - {dom.BUBBLE_READ_LIMIT}" in dom.CHAT_STATE
+    assert "window.__muse_scrollers" in dom.CHAT_STATE          # cached scrollers
+    assert "generating ? ''" in dom.CHAT_STATE                  # body.innerText gated
+    assert STABLE_POLLS_DONE == 2                               # tail settled in ~0.3s
+    assert "e.scrollHeight" in dom.CHAT_STATE                   # growth-guarded scroll

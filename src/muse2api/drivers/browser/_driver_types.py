@@ -10,7 +10,10 @@ from ...errors import Muse2APIError
 from .cdp import CDPSession
 
 POLL_INTERVAL = 0.15
-STABLE_POLLS_DONE = 4
+# The stop-button ("generating") flag is a reliable end-of-reply signal, so two
+# stable polls after it clears is enough — it used to require four, adding
+# ~0.6s+ of pure tail latency to every request.
+STABLE_POLLS_DONE = 2
 STABLE_POLLS_FORCE = 40
 # Past this many assistant bubbles the page gets slow and a new thread is cheaper.
 HOT_BUBBLE_LIMIT = 16

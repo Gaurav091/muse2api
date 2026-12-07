@@ -13,6 +13,10 @@ from ._dom_quota import parse_usage_text
 
 INPUT = "textarea"
 AGENT_BUBBLE = 'div[class*="hatch-agent-bubble-bg"]'
+
+# How many tail bubbles CHAT_STATE reads per poll. innerText forces layout per
+# bubble; the stream loop only consumes the new ones (usually one or two).
+BUBBLE_READ_LIMIT = 6
 ATTACHMENT = '[data-testid^="hatch-chat-attachment-presentation-"]'
 STOP_BUTTON = 'button[aria-label*="Stop" i]'
 # The agent asks before acting on the user's behalf (e.g. uploading the result to
@@ -62,14 +66,37 @@ FRESH_THREAD = f"""(() => {{
 
 # Snapshot of the conversation used to detect new output after sending.
 CHAT_STATE = f"""(() => {{
-  const scrollers = [...document.querySelectorAll('*')].filter(e => {{
-    const s = getComputedStyle(e);
-    return (s.overflowY === 'auto' || s.overflowY === 'scroll') && e.scrollHeight > e.clientHeight + 50;
-  }});
-  scrollers.forEach(e => {{ e.scrollTop = e.scrollHeight; }});
+  // Scrollers are found ONCE per page and cached on window: the full-DOM
+  // getComputedStyle walk this used to run on every 150ms poll was the
+  // dominant fixed cost of the stream loop (hundreds of style recalcs per
+  // poll on a heavy muse.ai page). Re-found only when the scroll heights
+  // stop matching the cached list (SPA navigation), and only scrolled when
+  // the content actually grew.
+  let scrollers = window.__muse_scrollers;
+  if (!scrollers) {{
+    scrollers = [...document.querySelectorAll('*')].filter(e => {{
+      const s = getComputedStyle(e);
+      return (s.overflowY === 'auto' || s.overflowY === 'scroll') && e.scrollHeight > e.clientHeight + 50;
+    }});
+    window.__muse_scrollers = scrollers;
+    window.__muse_scroller_heights = scrollers.map(e => e.scrollHeight);
+  }}
+  let grew = false;
+  for (let i = 0; i < scrollers.length; i++) {{
+    const e = scrollers[i];
+    if (!e.isConnected) {{ window.__muse_scrollers = null; scrollers = []; break; }}
+    const sh = e.scrollHeight;
+    if (sh !== window.__muse_scroller_heights[i]) {{ grew = true; window.__muse_scroller_heights[i] = sh; }}
+  }}
+  if (grew) {{ for (const e of scrollers) {{ e.scrollTop = e.scrollHeight; }} }}
   const bubbles = [...document.querySelectorAll({q(AGENT_BUBBLE)})];
-  const bubbleTexts = bubbles.map(b => (b.innerText || '').trim());
+  // Read only the tail bubbles: innerText forces layout per bubble and the
+  // stream loop only ever consumes the new ones. The full count still goes
+  // out so Python can compute the offset.
+  const readFrom = Math.max(0, bubbles.length - {BUBBLE_READ_LIMIT});
+  const bubbleTexts = bubbles.slice(readFrom).map(b => (b.innerText || '').trim());
   const last = bubbleTexts.length ? bubbleTexts[bubbleTexts.length - 1] : '';
+  const generating = !!document.querySelector({q(STOP_BUTTON)});
   const atts = [...document.querySelectorAll({q(ATTACHMENT)})].map(a => {{
     const v = a.querySelector('video'), i = a.querySelector('img');
     const m = v || i;
@@ -81,9 +108,11 @@ CHAT_STATE = f"""(() => {{
       h: m ? (m.videoHeight || m.naturalHeight || 0) : 0,
     }};
   }});
-  const tail = document.body ? document.body.innerText.slice(-600) : '';
+  // body.innerText is one of the most expensive reads on the page; the quota
+  // hint only matters once generation stopped, so skip it mid-stream.
+  const tail = generating ? '' : (document.body ? document.body.innerText.slice(-600) : '');
   return {{ agentCount: bubbles.length, lastText: last, bubbleTexts,
-            generating: !!document.querySelector({q(STOP_BUTTON)}),
+            generating,
             approval: !!document.querySelector({q(APPROVAL_CARD)}),
             attachments: atts, tail }};
 }})()"""

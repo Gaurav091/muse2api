@@ -26,9 +26,22 @@ log = logging.getLogger(__name__)
 
 
 def _reply_text(st: dict[str, Any], base_count: int) -> str:
-    """Full reply across all new assistant bubbles created after ``base_count``."""
+    """Full reply across all new assistant bubbles created after ``base_count``.
+
+    ``bubbleTexts`` is truncated to the page's tail (``BUBBLE_READ_LIMIT`` in
+    the DOM read); the stream loop only ever consumes the NEW bubbles, which
+    are always at the tail, so the offset is ``agentCount - len(bubbleTexts)``.
+    """
     bubble_texts = st.get("bubbleTexts")
-    if isinstance(bubble_texts, list) and len(bubble_texts) > base_count:
+    count = st.get("agentCount", 0)
+    if isinstance(bubble_texts, list) and count:
+        offset = max(0, int(count) - len(bubble_texts))
+        start = max(base_count - offset, 0)
+        if start < len(bubble_texts):
+            joined = "\n\n".join(str(t) for t in bubble_texts[start:] if t)
+            if joined:
+                return joined
+    elif isinstance(bubble_texts, list) and len(bubble_texts) > base_count:
         joined = "\n\n".join(str(t) for t in bubble_texts[base_count:] if t)
         if joined:
             return joined

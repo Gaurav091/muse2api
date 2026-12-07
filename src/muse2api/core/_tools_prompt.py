@@ -114,12 +114,14 @@ def format_tool_reminder(tools: list[dict[str, Any]]) -> str:
     )
 
 
+_EXAMPLE_FILE_PATH = "README.md"
+
 _EXAMPLE_ARG_BY_PARAM = {
     "command": "git status -s",
     "cmd": "git status -s",
-    "path": "README.md",
-    "file_path": "README.md",
-    "filepath": "README.md",
+    "path": _EXAMPLE_FILE_PATH,
+    "file_path": _EXAMPLE_FILE_PATH,
+    "filepath": _EXAMPLE_FILE_PATH,
     "pattern": "README",
     "query": "README",
 }
