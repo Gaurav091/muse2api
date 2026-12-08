@@ -171,17 +171,17 @@ Convenience wrappers that start/stop the gateway and guarantee a **single instan
 **macOS / Linux**
 
 ```bash
-bash ./start_gateway.sh              # foreground, logs stream here (Ctrl+C to stop)
-bash ./stop_gateway.sh               # stop the gateway
-BACKGROUND=1 bash ./start_gateway.sh # detached, logs -> data/logs/gateway.log
+bash scripts/start_gateway.sh              # foreground, logs stream here (Ctrl+C to stop)
+bash scripts/stop_gateway.sh               # stop the gateway
+BACKGROUND=1 bash scripts/start_gateway.sh # detached, logs -> data/logs/gateway.log
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-powershell -File start_gateway.ps1           # foreground, logs stream here (Ctrl+C to stop)
-powershell -File stop_gateway.ps1            # stop the gateway
-powershell -File start_gateway.ps1 -Background  # detached, logs -> data\logs\
+powershell -File scripts/start_gateway.ps1           # foreground, logs stream here (Ctrl+C to stop)
+powershell -File scripts/stop_gateway.ps1            # stop the gateway
+powershell -File scripts/start_gateway.ps1 -Background  # detached, logs -> data\logs\
 ```
 
 Logs are written under `data/logs/` in all cases. Windows users can also run the `.sh` scripts via WSL or Git Bash.

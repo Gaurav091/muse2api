@@ -3,8 +3,14 @@
 import sys
 from pathlib import Path
 
-from _muse_cli_gateway import compact_history, ensure_gateway
-from _muse_cli_ui import (
+from ..workspace.workspace_helper import (
+    build_context_for_paths,
+    extract_file_edits,
+    find_local_paths,
+    save_code_to_file,
+)
+from ._muse_cli_gateway import compact_history, ensure_gateway
+from ._muse_cli_ui import (
     BOLD,
     C_BLUE,
     C_CYAN,
@@ -23,12 +29,6 @@ from _muse_cli_ui import (
     client,
     console,
     print_user_box,
-)
-from workspace_helper import (
-    build_context_for_paths,
-    extract_file_edits,
-    find_local_paths,
-    save_code_to_file,
 )
 
 

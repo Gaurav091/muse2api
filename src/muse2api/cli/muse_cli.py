@@ -3,10 +3,11 @@
 
 import sys
 
-from _muse_cli_dispatch import _dispatch_command
-from _muse_cli_gateway import display_models, ensure_gateway, get_git_info, show_status
-from _muse_cli_stream import stream_chat
-from _muse_cli_ui import (
+from ..workspace.workspace_helper import get_default_workspace
+from ._muse_cli_dispatch import _dispatch_command
+from ._muse_cli_gateway import display_models, ensure_gateway, get_git_info, show_status
+from ._muse_cli_stream import stream_chat
+from ._muse_cli_ui import (
     ANSI,
     BOLD,
     C_BLUE,
@@ -25,7 +26,6 @@ from _muse_cli_ui import (
     _term_width,
     console,
 )
-from workspace_helper import get_default_workspace
 
 
 def _print_start_banner(ws, remote: str, branch: str, model: str) -> None:

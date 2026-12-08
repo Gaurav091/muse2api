@@ -6,6 +6,10 @@ $ErrorActionPreference = "SilentlyContinue"
 $Port = 18610
 $CdpPort = 19210
 
+# Resolve repo root (this script lives in scripts/).
+$Root = Split-Path $PSScriptRoot -Parent
+Set-Location $Root
+
 # 1. Stop by recorded PID file.
 if (Test-Path "data\gateway.pid") {
     $pidText = (Get-Content "data\gateway.pid" -ErrorAction SilentlyContinue | Select-Object -First 1)

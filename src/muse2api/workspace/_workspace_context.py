@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from _workspace_index import (
+from ._workspace_index import (
     ALLOWED_CODE_EXTS,
     DEFAULT_MAX_CONTEXT_CHARS,
     FILE_CONTEXT_CAP,
@@ -17,7 +17,7 @@ from _workspace_index import (
     _find_relative_paths,
     get_default_workspace,
 )
-from _workspace_sisters import _resolve_sister_imports, get_git_context
+from ._workspace_sisters import _resolve_sister_imports, get_git_context
 
 
 def find_local_paths(

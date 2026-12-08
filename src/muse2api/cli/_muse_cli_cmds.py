@@ -2,8 +2,13 @@
 
 import subprocess
 
-from _muse_cli_gateway import display_models
-from _muse_cli_ui import (
+from ..workspace.workspace_helper import (
+    extract_code_block,
+    get_default_workspace,
+    save_code_to_file,
+)
+from ._muse_cli_gateway import display_models
+from ._muse_cli_ui import (
     BOLD,
     C_BLUE,
     C_CYAN,
@@ -20,7 +25,6 @@ from _muse_cli_ui import (
     Table,
     console,
 )
-from workspace_helper import extract_code_block, get_default_workspace, save_code_to_file
 
 
 def _git_args(prompt: str) -> list[str]:

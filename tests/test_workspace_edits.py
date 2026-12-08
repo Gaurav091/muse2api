@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from workspace_helper import extract_file_edits, save_code_to_file
+
+from muse2api.workspace.workspace_helper import extract_file_edits, save_code_to_file
 
 
 def test_extract_file_edits_block_header():
@@ -67,7 +68,7 @@ def foo():
 
 
 def test_save_code_strips_prohibited_future_import(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr("workspace_helper.get_default_workspace", lambda: tmp_path)
+    monkeypatch.setattr("muse2api.workspace.workspace_helper.get_default_workspace", lambda: tmp_path)
     code = (
         '"""Docstring."""\n'
         'from __future__ import annotations\n'

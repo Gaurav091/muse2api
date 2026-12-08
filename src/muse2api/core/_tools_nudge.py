@@ -29,7 +29,7 @@ from ._tools_sanitize import _collect_tool_history
 log = logging.getLogger(__name__)
 
 try:
-    import workspace_helper
+    from ..workspace import workspace_helper
 except ImportError:
     workspace_helper = None
 

@@ -9,8 +9,9 @@ param(
 $ErrorActionPreference = "Stop"
 $Port = 18610
 
-# Resolve repo root (this script lives at the repo root).
-Set-Location $PSScriptRoot
+# Resolve repo root (this script lives in scripts/).
+$Root = Split-Path $PSScriptRoot -Parent
+Set-Location $Root
 
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host "          Starting muse2api Gateway (Single Instance)       " -ForegroundColor Cyan
@@ -57,7 +58,7 @@ if ($bound) {
     Write-Host "🟢 Gateway running with PID: $($proc.Id)" -ForegroundColor Green
     Write-Host "🌐 API Base:   http://127.0.0.1:$Port/v1"
     Write-Host "📊 Dashboard:  http://127.0.0.1:$Port/dashboard"
-    Write-Host "Logs: $PSScriptRoot\data\logs\gateway.log"
+    Write-Host "Logs: $Root\data\logs\gateway.log"
 
     # Auto-verify active session and auto-recover if needed
     & $Python -c @"
@@ -77,7 +78,7 @@ try:
         print(f'✅ Session auto-grabbed: active account \"{lbl}\" loaded and ready for Hermes.')
     else:
         print('⚠️ No active session found. Auto-launching login recovery...')
-        subprocess.Popen([sys.executable, 'auto_login.py'])
+        subprocess.Popen([sys.executable, 'scripts/auto_login.py'])
 except Exception as e:
     print(f'ℹ️ Gateway check note: {e}')
 "@
@@ -88,7 +89,7 @@ except Exception as e:
 }
 
 if ($Background) {
-    Write-Host "Gateway running in background (-Background). Logs: $PSScriptRoot\data\logs\gateway.log"
+    Write-Host "Gateway running in background (-Background). Logs: $Root\data\logs\gateway.log"
     exit 0
 }
 

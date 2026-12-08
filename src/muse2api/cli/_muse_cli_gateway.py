@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from _muse_cli_ui import (
+
+from ._muse_cli_ui import (
     ADMIN_KEY,
     BOLD,
     C_BLUE,
@@ -39,9 +40,9 @@ def ensure_gateway() -> bool:
     if _gateway_reachable():
         return True
 
-    script = Path("/Users/Gaurav_Batra/muse2api/start_gateway.sh")
+    script = Path("/Users/Gaurav_Batra/muse2api/scripts/start_gateway.sh")
     if not script.exists():
-        script = Path(__file__).resolve().parent / "start_gateway.sh"
+        script = Path(__file__).resolve().parents[3] / "scripts" / "start_gateway.sh"
     if not script.exists():
         return False
 

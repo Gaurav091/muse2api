@@ -3,10 +3,11 @@
 set -e
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$DIR"
+ROOT="$(cd "$DIR/.." && pwd)"
+cd "$ROOT"
 
 # 1. Stop any existing instance first (guarantees a single instance).
-./stop_gateway.sh 2>/dev/null || true
+"$DIR/stop_gateway.sh" 2>/dev/null || true
 
 # 2. Ensure directories exist and clear stale browser locks.
 mkdir -p data/logs data/browser-profile
@@ -21,7 +22,7 @@ if [ "${BACKGROUND:-0}" = "1" ]; then
     PID=$!
     echo "$PID" > data/gateway.pid
     echo "Gateway running in background with PID: $PID"
-    echo "Logs: $DIR/data/logs/gateway.log"
+    echo "Logs: $ROOT/data/logs/gateway.log"
     exit 0
 fi
 
@@ -34,7 +35,7 @@ echo "$$" > data/gateway.pid
 
 cleanup() {
     rm -f data/gateway.pid 2>/dev/null || true
-    ./stop_gateway.sh >/dev/null 2>&1 || true
+    "$DIR/stop_gateway.sh" >/dev/null 2>&1 || true
     exit 0
 }
 trap cleanup INT TERM

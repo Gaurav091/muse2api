@@ -3,7 +3,7 @@
 import subprocess
 from pathlib import Path
 
-from _workspace_index import (
+from ._workspace_index import (
     EXT_PY,
     EXT_TOML,
     GAP_REVERSAL_TRIGGER,

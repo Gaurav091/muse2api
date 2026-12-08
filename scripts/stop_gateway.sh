@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Stop the muse2api gateway and all associated Chromium browser processes cleanly.
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$DIR"
+ROOT="$(cd "$DIR/.." && pwd)"
+cd "$ROOT"
 
 # 1. Stop by recorded PID file if present
 if [ -f data/gateway.pid ]; then

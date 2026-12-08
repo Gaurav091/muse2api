@@ -4,7 +4,9 @@ import os
 from pathlib import Path
 
 import httpx
-from _muse_cli_cmds import (
+
+from ..workspace.workspace_helper import get_default_workspace
+from ._muse_cli_cmds import (
     _handle_clear_cmd,
     _handle_exit_cmd,
     _handle_git_cmd,
@@ -13,9 +15,9 @@ from _muse_cli_cmds import (
     _handle_model_view_cmd,
     _handle_save,
 )
-from _muse_cli_gateway import compact_history, ensure_gateway, show_status, web_search
-from _muse_cli_stream import stream_chat
-from _muse_cli_ui import (
+from ._muse_cli_gateway import compact_history, ensure_gateway, show_status, web_search
+from ._muse_cli_stream import stream_chat
+from ._muse_cli_ui import (
     ADMIN_KEY,
     C_GREEN,
     C_RED,
@@ -26,7 +28,6 @@ from _muse_cli_ui import (
     STATUS_CMD,
     console,
 )
-from workspace_helper import get_default_workspace
 
 
 def _handle_save_cmd(prompt_lower, prompt, model, history, last_reply):

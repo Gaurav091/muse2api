@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from _workspace_index import EXT_PY, MIN_CODE_LINES, UTF_8, get_default_workspace
+from ._workspace_index import EXT_PY, MIN_CODE_LINES, UTF_8, get_default_workspace
 
 
 def extract_code_block(text: str) -> str | None:
@@ -137,7 +137,7 @@ def save_code_to_file(path_str: str, code: str) -> tuple[bool, str]:
     """Write code to file, strip prohibited annotations, and verify with py_compile."""
     p = Path(path_str.strip())
     if not p.is_absolute():
-        p = getattr(sys.modules.get("workspace_helper"), "get_default_workspace", get_default_workspace)() / p
+        p = getattr(sys.modules.get("muse2api.workspace.workspace_helper"), "get_default_workspace", get_default_workspace)() / p
 
     if p.suffix == EXT_PY:
         code = re.sub(
