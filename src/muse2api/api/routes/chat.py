@@ -7,7 +7,6 @@ import hashlib
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request
@@ -89,12 +88,16 @@ async def _build_chat_request(request: Request, body: ChatCompletionRequest,
     return req, cancel
 
 
-async def _non_streaming(stream: AsyncIterator[str], body: ChatCompletionRequest,
+async def _non_streaming(text: str, body: ChatCompletionRequest,
                          flat: FlatPrompt, ids: _CompletionIds,
                          svc: Services | None = None,
                          hint: str | None = None) -> dict[str, Any]:
-    """Non-streaming completion, with optional tool-call reconstruction."""
-    text = "".join([d async for d in stream])
+    """Non-streaming completion, with optional tool-call reconstruction.
+
+    ``text`` is the driver's final reply snapshot (``gateway.chat_complete``),
+    not a join of streamed deltas: joining deltas can duplicate or garble text
+    when the page rewrites a growing reply.
+    """
     user_q = _last_user_query_from_body(body)
     if body.tools:
         tool_names = _available_tool_names(body)
@@ -140,7 +143,9 @@ async def chat_completions(body: ChatCompletionRequest, request: Request,
 
     ids = _CompletionIds(completion_id, created, model_name)
     if not body.stream:
-        return await _non_streaming(stream, body, flat, ids, svc=svc, hint=req.conversation_hint)
+        # The driver's final reply text itself, not a join of streamed deltas.
+        text = await svc.gateway.chat_complete(req)
+        return await _non_streaming(text, body, flat, ids, svc=svc, hint=req.conversation_hint)
 
     return await _streaming(stream, _StreamCtx(svc, body, flat, ids, cancel, req.conversation_hint))
 

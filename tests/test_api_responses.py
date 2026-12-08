@@ -11,14 +11,20 @@ from tests.test_api import _capture_image_requests
 
 def _capture_chat_requests(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     gateway = getattr(client.app, "state").services.gateway
-    original, seen = gateway.chat_stream, []
+    original_stream, original_complete = gateway.chat_stream, gateway.chat_complete
+    seen = []
 
-    async def spy(req):
+    async def spy_stream(req):
         seen.append(req)
-        async for d in original(req):
+        async for d in original_stream(req):
             yield d
 
-    monkeypatch.setattr(gateway, "chat_stream", spy)
+    async def spy_complete(req):
+        seen.append(req)
+        return await original_complete(req)
+
+    monkeypatch.setattr(gateway, "chat_stream", spy_stream)
+    monkeypatch.setattr(gateway, "chat_complete", spy_complete)
     return seen
 
 
@@ -58,8 +64,8 @@ def test_responses_items_and_instructions(client: TestClient, auth: dict[str, st
                   {"type": "message", "role": "assistant", "content": "noon"},
                   {"role": "user", "content": "and date"}]})
     assert r.status_code == 200
-    # instructions folded in as a System block, turns preserved.
-    assert "[System]\nbe terse" in seen[0].prompt
+    # instructions folded into the leading system-instructions block, turns preserved.
+    assert "<system_instructions>\nbe terse\n</system_instructions>" in seen[0].prompt
     assert seen[0].turns[0] == ("system", "be terse")
 
 

@@ -27,6 +27,7 @@ from . import (
     _driver_thread,
 )
 from ._driver_delegates import _BrowserDriverDelegates
+from ._driver_stream import SnapshotDeltas
 from ._driver_types import (
     HOT_BUBBLE_LIMIT,
     POLL_INTERVAL,
@@ -52,6 +53,7 @@ __all__ = [
     "STABLE_POLLS_DONE",
     "STABLE_POLLS_FORCE",
     "STALL_GIVE_UP",
+    "SnapshotDeltas",
     "Tab",
     "_Tab",
     "_StreamState",
@@ -105,6 +107,9 @@ class BrowserDriver(_BrowserDriverDelegates):
         async for delta in _driver_stream.chat_stream(self, account, req):
             yield delta
 
+    async def chat_complete(self, account: Account, req: ChatRequest) -> str:
+        return await _driver_stream.chat_complete(self, account, req)
+
     async def _begin_chat(self, account: Account, req: ChatRequest):
         return await _driver_thread._begin_chat(self, account, req)
 
@@ -126,12 +131,11 @@ class BrowserDriver(_BrowserDriverDelegates):
     def _reply_text(st: dict[str, Any], base_count: int) -> str:
         return _driver_stream._reply_text(st, base_count)
 
-    @staticmethod
-    def _delta_after(text: str, previous: str) -> str:
-        return _driver_stream._delta_after(text, previous)
-
     async def _poll_stream(self, tab: Tab, req: ChatRequest, state: _StreamState) -> tuple[_StreamState, bool, str | None]:
         return await _driver_stream._poll_stream(self, tab, req, state)
+
+    def _poll_reply(self, tab: Tab, base: dict[str, Any], req: ChatRequest) -> AsyncIterator[str]:
+        return _driver_stream._poll_reply(self, tab, base, req)
 
     def prewarm(self, account: Account) -> None:
         return _driver_stream.prewarm(self, account)

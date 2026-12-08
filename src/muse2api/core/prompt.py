@@ -157,6 +157,27 @@ def _is_verbatim_single_turn(turns: list[tuple[str, str]], tool_section: str,
     )
 
 
+def _folded_system_text(turns: list[tuple[str, str]], grounding_section: str) -> str | None:
+    """Fold system/developer turns into a leading delimited block.
+
+    muse's web chat has no system role: buried mid-transcript as ``[System]``
+    turns the model ignored them. Returns ``None`` when there is nothing to
+    fold, so the caller can fall through to the normal render path.
+    """
+    system = [text for role, text in turns if role in ("system", "developer")]
+    if not system:
+        return None
+    rest = [(role, text) for role, text in turns if role not in ("system", "developer")]
+    instructions = "<system_instructions>\n" + "\n\n".join(system) + "\n</system_instructions>"
+    if not rest:
+        return instructions
+    if _is_verbatim_single_turn(rest, "", ""):
+        body = rest[0][1]
+    else:
+        body = "\n\n".join(render_blocks(rest, "", grounding_section, ""))
+    return f"{instructions}\n\n{body}"
+
+
 def flatten_messages(
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]] | None = None,
@@ -184,6 +205,11 @@ def flatten_messages(
 
     if _is_verbatim_single_turn(turns, tool_section, grounding_section):
         return FlatPrompt(text=turns[0][1], images=images)
+
+    if not tools:
+        folded = _folded_system_text(turns, grounding_section)
+        if folded is not None:
+            return FlatPrompt(text=folded, images=images)
 
     return FlatPrompt(
         text="\n\n".join(render_blocks(turns, tool_section, grounding_section, tool_reminder)),

@@ -7,6 +7,7 @@ import base64
 import contextlib
 import logging
 import time
+from functools import lru_cache
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -25,6 +26,7 @@ from ._driver_types import (
     is_thread_url,
 )
 from .cdp import CDPError
+from .html_markdown import html_to_markdown
 
 log = logging.getLogger(__name__)
 
@@ -151,6 +153,43 @@ def _quota_hint_snippet(drv: Any, tail: str) -> tuple[str, str] | None:
     return hit, snippet
 
 
+@lru_cache(maxsize=256)
+def _html_to_markdown_cached(html: str) -> str:
+    """Convert bubble HTML to markdown, cached across polls of the same snapshot."""
+    try:
+        return html_to_markdown(html)
+    except Exception:  # noqa: BLE001 - polling must not die on one bad page
+        log.warning("bubble HTML to markdown failed; using rendered text", exc_info=True)
+        return ""
+
+
+def _markdownify(state: dict[str, Any]) -> dict[str, Any]:
+    """Replace rendered ``innerText`` bubbles with their markdown source form.
+
+    The page renders the assistant's markdown to HTML, so ``innerText`` loses
+    headings, list markers, code fences and tables. ``dom`` now also returns the
+    tail bubbles' ``innerHTML``; convert those back to markdown, falling back to
+    the rendered text when conversion yields nothing.
+    """
+    htmls = state.get("bubbleHtmls")
+    texts = state.get("bubbleTexts")
+    if isinstance(htmls, list) and htmls:
+        converted: list[str] = []
+        for i, html in enumerate(htmls):
+            md = _html_to_markdown_cached(str(html)) if html else ""
+            if not md and isinstance(texts, list) and i < len(texts):
+                md = str(texts[i])
+            converted.append(md)
+        state["bubbleTexts"] = converted
+        if converted:
+            state["lastText"] = converted[-1]
+    elif state.get("lastHtml"):
+        md = _html_to_markdown_cached(str(state["lastHtml"]))
+        if md:
+            state["lastText"] = md
+    return state
+
+
 async def _state(drv: Any, tab: Tab, *, full: bool = False) -> dict[str, Any]:
     """Current chat state.
 
@@ -162,10 +201,11 @@ async def _state(drv: Any, tab: Tab, *, full: bool = False) -> dict[str, Any]:
     if not full:
         drained = await tab.session.evaluate(dom.STATE_DRAIN)
         if isinstance(drained, dict) and drained:
-            return drained
+            return _markdownify(drained)
         if drained is None and not getattr(drv, "_reconcile_due", None):
             return {}
     state: dict[str, Any] = await tab.session.evaluate(dom.CHAT_STATE) or {}
+    _markdownify(state)
     tail = state.get("tail", "")
     hint = drv._quota_hint_snippet(tail)
     if hint is None:

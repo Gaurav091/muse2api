@@ -153,5 +153,8 @@ class _BrowserDriverDelegates(MuseDriver):
     async def _try_continue(self, tab: Tab, req: ChatRequest, hint: str) -> tuple[str, list[InputImage]] | None:
         return await _driver_thread._try_continue(self, tab, req, hint)
 
-    async def _resolve_thread(self, tab: Tab, account: Account, req: ChatRequest, hint: str) -> tuple[str, list[InputImage]]:
+    async def _resolve_thread(self, tab: Tab, account: Account, req: ChatRequest, hint: str) -> tuple[str, list[InputImage], bool]:
         return await _driver_thread._resolve_thread(self, tab, account, req, hint)
+
+    async def _reject_previous_thread(self, tab: Tab, base: dict[str, Any]) -> None:
+        return await _driver_thread._reject_previous_thread(tab, base)
