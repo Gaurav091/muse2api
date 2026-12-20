@@ -158,75 +158,7 @@ async def create_response(
     )
 
     if chat_tools:
-        # Buffer: prompt-emulated tool calls cannot stream token-by-token.
-        # Stream response.created + heartbeats immediately so the client
-        # does not time out / retry while the web upstream thinks.
-        async def run_turn() -> tuple[str, list[dict[str, Any]]]:
-            text = await svc.gateway.chat_complete(req)
-            tool_names = [t["function"]["name"] for t in chat_tools]
-            calls, remaining = extract_tool_calls(
-                text, tool_names, tool_schemas=tool_param_map(chat_tools)
-            )
-            tool_items = normalize_tool_calls(calls or [], decode)
-            clean = sanitize_response_text(remaining or "") if tool_items else text
-            return clean, tool_items
-
-        if body.stream:
-            async def event_stream():
-                created = {
-                    "type": "response.created",
-                    "sequence_number": 1,
-                    "response": {
-                        "id": ids.resp_id,
-                        "object": "response",
-                        "model": ids.model_name,
-                        "status": "in_progress",
-                        "output": [],
-                    },
-                }
-                yield f"event: response.created\ndata: {json.dumps(created)}\n\n"
-                task = asyncio.create_task(run_turn())
-                while not task.done():
-                    done, _ = await asyncio.wait({task}, timeout=10)
-                    if not done:
-                        yield ": heartbeat\n\n"
-                try:
-                    clean_text, tool_items = task.result()
-                except Exception as exc:  # noqa: BLE001 - surface as SSE error
-                    failed = {
-                        "type": "response.failed",
-                        "sequence_number": 2,
-                        "response": {
-                            "id": ids.resp_id,
-                            "object": "response",
-                            "model": ids.model_name,
-                            "status": "failed",
-                            "output": [],
-                            "error": {
-                                "code": type(exc).__name__,
-                                "message": str(exc),
-                            },
-                        },
-                    }
-                    yield f"event: response.failed\ndata: {json.dumps(failed)}\n\n"
-                    return
-                for event in sse_events_for_result(
-                    ids.resp_id,
-                    ids.model_name,
-                    clean_text,
-                    tool_items,
-                    seq_offset=1,
-                    skip_created=True,
-                ):
-                    yield event
-
-            return StreamingResponse(
-                event_stream(),
-                media_type="text/event-stream",
-                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-            )
-        clean_text, tool_items = await run_turn()
-        return _response_frame(ids, clean_text, tool_items)
+        return await _handle_tool_turn(body, ids, chat_tools, decode, req, cancel, svc)
 
     if not body.stream:
         # The driver's final reply text itself, not a join of streamed deltas.
@@ -257,3 +189,82 @@ async def create_response(
         first = ""
 
     return streaming(first)
+
+
+async def _handle_tool_turn(
+    body: ResponseRequest,
+    ids: _ResponseIds,
+    chat_tools: list[dict[str, Any]],
+    decode: dict[str, tuple[str | None, str]],
+    req: ChatRequest,
+    cancel: asyncio.Event,
+    svc: Services,
+) -> dict[str, Any] | StreamingResponse:
+    """Handle tool-enabled turn: buffer chat, extract calls, emit result SSE or frame."""
+    async def run_turn() -> tuple[str, list[dict[str, Any]]]:
+        text = await svc.gateway.chat_complete(req)
+        tool_names = [t["function"]["name"] for t in chat_tools]
+        calls, remaining = extract_tool_calls(
+            text, tool_names, tool_schemas=tool_param_map(chat_tools)
+        )
+        tool_items = normalize_tool_calls(calls or [], decode)
+        clean = sanitize_response_text(remaining or "") if tool_items else text
+        return clean, tool_items
+
+    if body.stream:
+        async def event_stream():
+            created = {
+                "type": "response.created",
+                "sequence_number": 1,
+                "response": {
+                    "id": ids.resp_id,
+                    "object": "response",
+                    "model": ids.model_name,
+                    "status": "in_progress",
+                    "output": [],
+                },
+            }
+            yield f"event: response.created\ndata: {json.dumps(created)}\n\n"
+            task = asyncio.create_task(run_turn())
+            while not task.done():
+                done, _ = await asyncio.wait({task}, timeout=10)
+                if not done:
+                    yield ": heartbeat\n\n"
+            try:
+                clean_text, tool_items = task.result()
+            except Exception as exc:  # noqa: BLE001 - surface as SSE error
+                failed = {
+                    "type": "response.failed",
+                    "sequence_number": 2,
+                    "response": {
+                        "id": ids.resp_id,
+                        "object": "response",
+                        "model": ids.model_name,
+                        "status": "failed",
+                        "output": [],
+                        "error": {
+                            "code": type(exc).__name__,
+                            "message": str(exc),
+                        },
+                    },
+                }
+                yield f"event: response.failed\ndata: {json.dumps(failed)}\n\n"
+                return
+            for event in sse_events_for_result(
+                ids.resp_id,
+                ids.model_name,
+                clean_text,
+                tool_items,
+                seq_offset=1,
+                skip_created=True,
+            ):
+                yield event
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    clean_text, tool_items = await run_turn()
+    return _response_frame(ids, clean_text, tool_items)
