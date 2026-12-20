@@ -24,9 +24,17 @@ pkill -9 -f "auto_login.py" 2>/dev/null || true
 lsof -ti :18610 2>/dev/null | xargs kill -9 2>/dev/null || true
 
 # 4. Kill anything bound to browser CDP port 19210 and lingering browser renderers
-lsof -ti :19210 2>/dev/null | xargs kill -9 2>/dev/null || true
+lsof -tiTCP:19210 -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true
 pkill -9 -f "Google Chrome.*browser-profile" 2>/dev/null || true
 pkill -9 -f "Google Chrome Helper.*browser-profile" 2>/dev/null || true
+for _i in 1 2 3 4 5 6 7 8 9 10; do
+  if ! lsof -tiTCP:18610 -sTCP:LISTEN >/dev/null 2>&1 && ! lsof -tiTCP:19210 -sTCP:LISTEN >/dev/null 2>&1; then
+    break
+  fi
+  lsof -tiTCP:18610 -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true
+  lsof -tiTCP:19210 -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true
+  sleep 0.3
+done
 
 # 5. Clear stale browser singleton locks
 rm -f data/browser-profile/Singleton* 2>/dev/null || true

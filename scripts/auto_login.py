@@ -23,7 +23,7 @@ import websockets.sync.client as ws_client
 ADMIN_URL = os.environ.get("MUSE2API_ADMIN_URL", "http://127.0.0.1:18610/admin/accounts")
 LOGIN_CDP_PORT = 19222
 GATEWAY_CDP_PORT = 19210
-PROFILE_DIR = Path(__file__).parent / "data" / "login-profile"
+PROFILE_DIR = Path(__file__).resolve().parent.parent / "data" / "login-profile"
 
 HATCH_SESS = "hatch_sess"
 HATCH_NATIVE_AUTH_DEVICE = "hatch_native_auth_device"
@@ -38,7 +38,7 @@ def _load_admin_key() -> str:
     env_key = os.environ.get("MUSE2API_ADMIN_KEY")
     if env_key:
         return env_key
-    env_file = Path(__file__).parent / ".env"
+    env_file = Path(__file__).resolve().parent.parent / ".env"
     if env_file.is_file():
         try:
             for line in env_file.read_text(encoding=UTF_8).splitlines():
@@ -177,7 +177,7 @@ def run_auto_login(timeout: int = 600, label: str = DEFAULT_ACCOUNT_LABEL) -> bo
     print("         muse2api Automatic Session Login         ")
     print("==================================================")
 
-    if _check_existing_sessions(label):
+    if "--fresh" not in sys.argv and _check_existing_sessions(label):
         return True
 
     PROFILE_DIR.mkdir(parents=True, exist_ok=True)
@@ -210,6 +210,7 @@ def run_auto_login(timeout: int = 600, label: str = DEFAULT_ACCOUNT_LABEL) -> bo
 
 
 if __name__ == "__main__":
-    lbl = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_ACCOUNT_LABEL
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    lbl = args[0] if args else DEFAULT_ACCOUNT_LABEL
     success = run_auto_login(label=lbl)
     sys.exit(0 if success else 1)
