@@ -75,6 +75,26 @@ def _add_flattened_tool(
     )
 
 
+def _process_tool(
+    tool: dict[str, Any],
+    chat_tools: list[dict[str, Any]],
+    decode: dict[str, tuple[str | None, str]],
+) -> None:
+    """Process one top-level tool entry into chat_tools + decode map."""
+    if not isinstance(tool, dict):
+        return
+    ttype = tool.get("type")
+    if ttype == "namespace":
+        for child in tool.get("tools") or []:
+            if isinstance(child, dict) and child.get("type") in (
+                "function",
+                "custom",
+            ):
+                _add_flattened_tool(tool.get("name"), child, chat_tools, decode)
+    elif ttype in ("function", "custom"):
+        _add_flattened_tool(None, tool, chat_tools, decode)
+
+
 def flatten_responses_tools(
     tools: list[dict[str, Any]] | None,
 ) -> tuple[list[dict[str, Any]], dict[str, tuple[str | None, str]]]:
@@ -91,19 +111,7 @@ def flatten_responses_tools(
     decode: dict[str, tuple[str | None, str]] = {}
 
     for tool in tools or []:
-        if not isinstance(tool, dict):
-            continue
-        ttype = tool.get("type")
-        if ttype == "namespace":
-            for child in tool.get("tools") or []:
-                if isinstance(child, dict) and child.get("type") in (
-                    "function",
-                    "custom",
-                ):
-                    _add_flattened_tool(tool.get("name"), child, chat_tools, decode)
-        elif ttype in ("function", "custom"):
-            _add_flattened_tool(None, tool, chat_tools, decode)
-        # else: built-in/server tool -> dropped (log at call site)
+        _process_tool(tool, chat_tools, decode)
     return chat_tools, decode
 
 

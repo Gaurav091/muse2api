@@ -167,7 +167,7 @@ async def create_response(
             calls, remaining = extract_tool_calls(
                 text, tool_names, tool_schemas=tool_param_map(chat_tools)
             )
-            tool_items = normalize_tool_calls(calls, decode)
+            tool_items = normalize_tool_calls(calls or [], decode)
             clean = sanitize_response_text(remaining or "") if tool_items else text
             return clean, tool_items
 
